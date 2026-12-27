@@ -7,6 +7,11 @@ const paw = <g fill="#fff1d4" stroke="none">
   <ellipse cx="3" cy="-7" rx="2.4" ry="3.2"/><ellipse cx="8" cy="-2" rx="2.4" ry="3"/>
 </g>
 
+const eye = <g>
+  <path d="M3 23Q24 0 45 23Q24 48 3 23Z" fill="#ffe8c8"/>
+  <circle cx="24" cy="23" r="8" fill="#71b7ad"/>
+</g>
+
 const drawings = {
   chat: <g transform="rotate(-6 24 24)">
     <path fill="#ff8a7a" d="M6 21C6 7 24 4 35 10C48 17 45 35 30 37L18 38L9 42L11 34Q5 30 6 21Z"/>
@@ -65,9 +70,9 @@ const drawings = {
     <circle cx="24" cy="24" r="9.5" fill="#fff1ca"/>
     <circle cx="24" cy="24" r="4" fill="#ffb344" strokeWidth="2"/>
   </g>,
+  show: eye,
   hide: <g>
-    <path d="M3 23Q24 0 45 23Q24 48 3 23Z" fill="#ffe8c8"/>
-    <circle cx="24" cy="23" r="8" fill="#71b7ad"/>
+    {eye}
     <path d="M8 40 40 7" stroke="#522f20" strokeWidth="6"/>
     <path d="M8 40 40 7" stroke="#ffad83" strokeWidth="2.4"/>
   </g>,

@@ -1,10 +1,24 @@
-const { app, ipcMain, BrowserWindow, screen } = require('electron')
+const { app, ipcMain, BrowserWindow, screen, Tray } = require('electron')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const { join, dirname } = require('node:path')
 const { mkdirSync, mkdtempSync, writeFileSync, readFileSync } = require('node:fs')
 const { createServer } = require('node:http')
 const { once } = require('node:events')
+
+// Exercise the menu registered with Electron without moving the user's pointer.
+let tray, trayMenu
+const setContextMenu = Tray.prototype.setContextMenu
+Tray.prototype.setContextMenu = function (menu) {
+  tray = this
+  trayMenu = menu
+  return setContextMenu.call(this, menu)
+}
+function clickTray(label) {
+  const item = trayMenu?.items.find(item => item.label === label && item.visible && item.enabled)
+  assert.ok(item, 'Missing tray action: ' + label)
+  item.click()
+}
 
 // Run the real main process with an isolated profile, even if a pet is already open.
 const profile = app.isPackaged ? dirname(process.execPath) : join(__dirname, '../out/test-profile')
@@ -456,6 +470,7 @@ async function verify(win) {
   assert.match(await page.executeJavaScript('document.body.innerText'), /我是小迪/)
   await capturePet(win, 'greet', 540)
   assert(win.isAlwaysOnTop() && win.isVisible())
+  assert.ok(trayMenu, 'Expected a native tray menu')
   assert.equal(await page.executeJavaScript('typeof window.require'), 'undefined')
   assert.equal(await page.executeJavaScript('typeof window.deskBandit.drag'), 'function')
   await page.executeJavaScript("document.querySelector('.chat-link').click()")
@@ -567,8 +582,17 @@ async function verify(win) {
   page.send('pet:action', 'dance', 3)
   await sound(win, 'dance', true)
   assert.equal(await page.executeJavaScript("document.querySelector('audio').duration"), 5)
-  win.hide()
+  clickTray('隐藏小迪')
   await until(() => page.executeJavaScript("document.hidden && document.querySelector('audio').paused"), 'Hiding should stop looping sound')
+  assert.ok(opened(), 'Hiding the pet should leave the album open')
+  tray.emit('right-click')
+  assert.ok(!win.isVisible(), 'Opening the menu should leave the pet hidden')
+  clickTray('显示小迪')
+  assert.ok(win.isVisible())
+  clickTray('隐藏小迪')
+  tray.emit('click')
+  assert.ok(win.isVisible(), 'Left click should still show the pet')
+  clickTray('隐藏小迪')
   await run("window.banditChat.preview('sleep')")
   await sound(win, 'sleep')
   await run("window.banditChat.preview('idle')")
@@ -590,7 +614,7 @@ app.once('browser-window-created', (_, win) => {
   win.once('show', async () => {
     try {
       await verify(win)
-      await require('./shortcuts.cjs')(win, { profile, until, motion, sound })
+      await require('./shortcuts.cjs')(win, { profile, until, motion, sound, clickTray })
       await verifyChat(win)
       console.log('DeskBandit desktop checks passed')
       clearTimeout(timeout)

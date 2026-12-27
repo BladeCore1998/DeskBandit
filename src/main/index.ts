@@ -1,10 +1,10 @@
 import {
-  app, BrowserWindow, dialog, ipcMain, nativeImage, screen, shell, Tray,
+  app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray,
   type IpcMainEvent, type Point
 } from 'electron'
 import { join } from 'node:path'
 import { bandit, channels, petActions, type PanelPage } from '../shared/bandit.mts'
-import { isPage, isSheet, sheets, type Sheet } from '../shared/shortcuts.mts'
+import { desktopLabels, isPage, isSheet, sheets, type Sheet } from '../shared/shortcuts.mts'
 import { chatChannels } from '../shared/chat.mts'
 import { isPreview } from '../shared/motions.mts'
 import { besidePet, defaultPosition, keepOnScreen, size } from './position.mts'
@@ -84,7 +84,7 @@ async function launch(edition: string) {
 
   const tray = new Tray(icon.resize({ width: 32, height: 32 }))
   tray.setToolTip(title)
-  let sheet: { window: BrowserWindow; kind: Sheet } | undefined
+  let sheet: { window: BrowserWindow; kind: Sheet; petHidden: boolean } | undefined
   let dragOffset: Point | null = null
 
   function moveTo(point: Point) {
@@ -102,18 +102,32 @@ async function launch(edition: string) {
     win.showInactive()
   }
 
-  function openSheet(kind: Sheet) {
+  function hidePet() {
     sheet?.window.close()
+    win.hide()
+  }
+
+  function showShortcuts() {
+    win.show()
+    win.webContents.send(channels.shortcuts)
+  }
+
+  function openSheet(kind: Sheet, { confirmExit = false } = {}) {
+    sheet?.window.close()
+    const petHidden = !win.isVisible()
+    const additionalArguments = ['--deskbandit-sheet=' + kind]
+    if (petHidden) additionalArguments.push('--deskbandit-pet-hidden')
+    if (confirmExit) additionalArguments.push('--deskbandit-confirm-exit')
     const pet = win.getBounds()
     const area = screen.getDisplayMatching(pet).workArea
     const popup = new BrowserWindow({
-      title: sheets[kind].title + ' · ' + edition, icon, parent: win,
+      title: (confirmExit ? desktopLabels.exit : sheets[kind].title) + ' · ' + edition, icon, parent: win,
       ...besidePet(pet, area, 302, 256),
       alwaysOnTop: true, skipTaskbar: true, transparent: true, hasShadow: false,
       frame: false, resizable: false, show: false, fullscreenable: false,
-      webPreferences: { ...preferences, additionalArguments: ['--deskbandit-sheet=' + kind] }
+      webPreferences: { ...preferences, additionalArguments }
     })
-    sheet = { window: popup, kind }
+    sheet = { window: popup, kind, petHidden }
     popup.once('closed', () => { if (sheet?.window === popup) sheet = undefined })
     popup.once('blur', () => { if (sheet?.window === popup && !popup.isDestroyed()) popup.close() })
     void loadWindow(popup).then(() => {
@@ -178,7 +192,7 @@ async function launch(edition: string) {
   ipcMain.on(channels.choose, async (event, index) => {
     if (!sheet || sheet.window.isDestroyed() || event.sender !== sheet.window.webContents ||
       event.senderFrame !== event.sender.mainFrame) return
-    const { window: popup, kind } = sheet
+    const { window: popup, kind, petHidden } = sheet
     if (!Number.isInteger(index) || index < 0 || index >= sheets[kind].options.length) return
     sheet = undefined
     popup.close()
@@ -186,7 +200,7 @@ async function launch(edition: string) {
       win.webContents.send(channels.action, kind, sheets[kind].counts[index])
       return
     }
-    if (index === 0) win.hide()
+    if (index === 0) return petHidden ? showPet() : hidePet()
     if (index === 1) resetPosition()
     if (index === 2) {
       const folder = app.getPath('userData')
@@ -229,11 +243,21 @@ async function launch(edition: string) {
     }
   })
 
+  function updateTrayMenu() {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      win.isVisible()
+        ? { label: desktopLabels.hide, click: hidePet }
+        : { label: desktopLabels.show, click: showPet },
+      { label: '展开快捷按钮', click: showShortcuts },
+      { label: sheets.settings.label, click: () => openSheet('settings') },
+      { type: 'separator' },
+      { label: desktopLabels.exit, click: () => openSheet('settings', { confirmExit: true }) }
+    ]))
+  }
+  updateTrayMenu()
+  win.on('show', updateTrayMenu)
+  win.on('hide', updateTrayMenu)
   tray.on('click', showPet)
-  tray.on('right-click', () => {
-    win.show()
-    win.webContents.send(channels.shortcuts)
-  })
   app.on('second-instance', showPet)
   app.on('activate', showPet)
   screen.on('display-removed', resetPosition)

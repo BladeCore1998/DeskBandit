@@ -1,10 +1,10 @@
-const { BrowserWindow } = require('electron')
+const { app, BrowserWindow } = require('electron')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
-module.exports = async function verifyShortcuts(win, {profile, until, motion, sound}) {
+module.exports = async function verifyShortcuts(win, {profile, until, motion, sound, clickTray}) {
   const page = win.webContents
   const run = code => page.executeJavaScript(code)
   const opened = () => BrowserWindow.getAllWindows().find(w => w !== win && w.isVisible())
@@ -109,7 +109,7 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
   }
   for (const key of ['feed','dance','sleep','wake']) {
     if (key === 'wake') {
-      page.send('pet:shortcuts')
+      clickTray('展开快捷按钮')
       await until(async () => await count() === 7, 'Tray should also open shortcuts')
       await run("document.documentElement.dispatchEvent(new MouseEvent('mouseleave'))")
       await delay(900)
@@ -145,8 +145,37 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
   assert.equal(await controls("document.querySelector('#action-volume').value"), '0')
   await controls("document.querySelector('[aria-label=静音]').click()")
   await volume(0.35)
-  await controls("document.querySelector('.dismiss').click()")
+  await controls("document.querySelector('.tool-grid button').click()")
   await closed()
+  await until(() => !win.isVisible(), 'Settings should hide the pet')
+  clickTray('设置')
+  await until(opened, 'Expected settings from the tray')
+  const settings = opened().webContents
+  await until(() => settings.executeJavaScript("!!document.querySelector('.sheet-settings #action-volume')"), 'Missing desktop settings')
+  assert.ok(!win.isVisible(), 'Opening settings should leave the pet hidden')
+  assert.equal(await settings.executeJavaScript("document.querySelector('.tool-grid button').innerText"), '显示小迪')
+  await settings.executeJavaScript("document.querySelector('.tool-grid button').click()")
+  await closed()
+  await until(() => win.isVisible(), 'Settings should show the pet again')
+  clickTray('隐藏小迪')
+  let quitting = false
+  app.once('before-quit', event => {
+    event.preventDefault()
+    quitting = true
+  })
+  for (const confirm of [false, true]) {
+    clickTray('退出程序')
+    await until(opened, 'Expected exit confirmation from the tray')
+    const dialog = opened().webContents
+    await until(() => dialog.executeJavaScript("!!document.querySelector('.exit-check')"), 'Missing exit confirmation')
+    assert.ok(!win.isVisible() && !quitting)
+    const button = confirm ? '.commit' : 'button:first-child'
+    await dialog.executeJavaScript(`document.querySelector('.exit-check ${button}').click()`)
+    await closed()
+    if (confirm) await until(() => quitting, 'Confirmation should quit the app')
+    else assert.ok(!quitting && !win.isVisible(), 'Cancel should leave the pet hidden')
+  }
+  clickTray('显示小迪')
   assert.deepEqual(win.getBounds(), original)
-  console.log('All seven shortcuts, wake state and popup controls passed')
+  console.log('All seven shortcuts, wake state, popup controls and tray menu passed')
 }

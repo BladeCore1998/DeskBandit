@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { bandit } from '../../shared/bandit.mts'
-import { sheets, type SheetBridge } from '../../shared/shortcuts.mts'
+import { desktopLabels, sheets, type SheetBridge } from '../../shared/shortcuts.mts'
 import { Bandit } from './Bandit'
 import { Charm } from './Charm'
 import { VolumeControl } from './MotionAudio'
@@ -18,8 +18,9 @@ const tools = ['hide', 'home', 'folder', 'exit'] as const
 export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
   const { kind, choose } = bridge
   const [choice, setChoice] = useState(0)
-  const [leaving, setLeaving] = useState(false)
-  const { options, title } = sheets[kind]
+  const [leaving, setLeaving] = useState(bridge.confirmExit)
+  const { options } = sheets[kind]
+  const title = leaving ? desktopLabels.exit : sheets[kind].title
   const card = kind === 'settings' ? undefined : cards[kind]
   useEffect(() => {
     function escape(event: KeyboardEvent) {
@@ -30,7 +31,7 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
   }, [])
   return <main className={'sheet sheet-' + kind} aria-label={title}>
     <header>
-      <Charm name={kind}/>
+      <Charm name={leaving ? 'exit' : kind}/>
       <h1>{title}</h1>
       <button aria-label="关闭" className="dismiss" onClick={() => window.close()}>
         <svg viewBox="0 0 20 20" width="16" height="16" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
@@ -52,14 +53,15 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
       <strong>要让{bandit.nameZh}离开桌面吗？</strong>
       <p>退出前请先保存还在编辑的内容。</p>
       <div className="sheet-options">
-        <button onClick={() => setLeaving(false)}>取消</button>
+        <button onClick={() => bridge.confirmExit ? window.close() : setLeaving(false)}>取消</button>
         <button className="commit" onClick={() => choose(3)}>确认退出</button>
       </div>
     </div> : <>
       <VolumeControl/>
       <div className="tool-grid">
         {options.map((label, i) => <button key={label} onClick={() => i === 3 ? setLeaving(true) : choose(i)}>
-          <Charm name={tools[i]}/>{label}
+          <Charm name={i === 0 && bridge.petHidden ? 'show' : tools[i]}/>
+          {i === 0 && bridge.petHidden ? desktopLabels.show : label}
         </button>)}
       </div>
       <p>隐藏后，点托盘里的浣熊就能回来。</p>

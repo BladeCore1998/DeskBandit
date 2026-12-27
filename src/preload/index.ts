@@ -56,6 +56,8 @@ const chat: ChatBridge = {
 if (isSheet(sheet)) {
   const controls: SheetBridge = {
     kind: sheet,
+    petHidden: process.argv.includes('--deskbandit-pet-hidden'),
+    confirmExit: process.argv.includes('--deskbandit-confirm-exit'),
     choose: index => ipcRenderer.send(channels.choose, index)
   }
   contextBridge.exposeInMainWorld('banditSheet', controls)
