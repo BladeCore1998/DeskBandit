@@ -20,6 +20,7 @@ export type DragPhase = 'start' | 'move' | 'end'
 export const channels = {
   drag: 'pet:drag',
   interactive: 'pet:interactive',
+  cursor: 'pet:cursor',
   shortcuts: 'pet:shortcuts',
   sheet: 'pet:sheet',
   choose: 'pet:choose',
@@ -36,6 +37,7 @@ export const channels = {
 export interface PetBridge {
   drag(phase: DragPhase): void
   setInteractive(value: boolean): void
+  onCursor(handler: (point: { x: number; y: number } | null) => void): () => void
   openSheet(kind: Sheet): void
   onShortcuts(handler: () => void): () => void
   openChat(page?: PanelPage): void

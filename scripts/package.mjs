@@ -1,5 +1,6 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { Arch, build, Platform } from 'electron-builder'
 
 const target = process.argv[2]
@@ -13,7 +14,7 @@ const output = join('out', 'packaging', target)
 
 // Always package a clean staging tree. Never archive a runnable copy or its profile.
 await build({
-  targets: Platform.WINDOWS.createTarget(portable ? 'zip' : 'nsis', Arch.x64),
+  targets: Platform.WINDOWS.createTarget(portable ? 'dir' : 'nsis', Arch.x64),
   publish: 'never',
   config: {
     appId: 'app.deskbandit.desktop',
@@ -27,6 +28,7 @@ await build({
     npmRebuild: false,
     win: { icon: 'resources/deskbandit.ico', signExecutable: false },
     nsis: {
+      include: 'scripts/installer.nsh',
       oneClick: false,
       perMachine: false,
       allowToChangeInstallationDirectory: true,
@@ -39,10 +41,19 @@ await build({
 })
 
 mkdirSync('release', { recursive: true })
-copyFileSync(join(output, filename), join('release', filename))
 if (portable) {
   const clean = join(output, 'win-unpacked')
   if (existsSync(join(clean, 'data'))) throw new Error('打包目录包含用户数据。')
+  // The Windows zip target flattens the app. Archive a fresh named directory
+  // so extracting into an existing folder never scatters DLLs alongside it.
+  const stage = mkdtempSync(join(output, 'archive-'))
+  try {
+    cpSync(clean, join(stage, 'DeskBandit'), { recursive: true })
+    execFileSync('tar.exe', ['-a', '-cf', resolve(output, filename), '-C', stage, 'DeskBandit'], { windowsHide: true })
+  } finally {
+    rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
   cpSync(clean, join('release', 'DeskBandit-Portable'), { recursive: true })
 }
+copyFileSync(join(output, filename), join('release', filename))
 console.log('生成完成', join('release', filename))

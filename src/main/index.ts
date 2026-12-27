@@ -130,12 +130,48 @@ async function launch(edition: string) {
 
   // Only the painted character should intercept mouse clicks on Windows and macOS.
   const canForward = process.platform === 'win32' || process.platform === 'darwin'
+  let recheckCursor = false
   if (canForward) win.setIgnoreMouseEvents(true, { forward: true })
   ipcMain.on(channels.interactive, (event, value) => {
     if (!canForward || !trusted(event) || typeof value !== 'boolean') return
     if (value) win.setIgnoreMouseEvents(false)
     else win.setIgnoreMouseEvents(true, { forward: true })
+    // A delayed forwarded move can disagree with the most recent sample.
+    recheckCursor = true
   })
+  // Windows can stop forwarding mousemove while another app has focus.
+  // Keep the fast native path, but also check the cursor in desktop DIPs.
+  if (process.platform === 'win32') {
+    let timer: NodeJS.Timeout | undefined
+    let last: Point | null = null
+    function sampleCursor() {
+      if (dragOffset) return
+      const cursor = screen.getCursorScreenPoint()
+      const bounds = win.getContentBounds()
+      const x = cursor.x - bounds.x
+      const y = cursor.y - bounds.y
+      if (x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) {
+        if (!last) return
+        last = null
+      } else {
+        if (!recheckCursor && last?.x === x && last.y === y) return
+        last = { x, y }
+      }
+      recheckCursor = false
+      // Only send local positions or a single leave, never desktop coordinates.
+      win.webContents.send(channels.cursor, last)
+    }
+    function stopSampling() {
+      clearInterval(timer)
+      timer = undefined
+      last = null
+    }
+    win.on('show', () => {
+      timer ??= setInterval(sampleCursor, 16)
+    })
+    win.on('hide', stopSampling)
+    win.on('closed', stopSampling)
+  }
   ipcMain.on(channels.sheet, (event, kind) => {
     if (trusted(event) && isSheet(kind)) openSheet(kind)
   })

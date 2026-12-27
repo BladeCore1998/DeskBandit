@@ -400,6 +400,46 @@ async function verifyDragBounds(win) {
   }
 }
 
+// The front window can receive every mouse move. Sending mouseMove directly
+// to the pet here would bypass the Windows click-through failure entirely.
+async function verifyBackgroundHits(win) {
+  if (process.platform !== 'win32') return
+  const cursor = screen.getCursorScreenPoint
+  const ignore = win.setIgnoreMouseEvents
+  const { x, y } = win.getContentBounds()
+  let point = { x: x + 8, y: y + 7 }
+  let ignoring
+  screen.getCursorScreenPoint = () => point
+  win.setIgnoreMouseEvents = function (value, options) {
+    ignore.call(this, value, options)
+    ignoring = value
+  }
+  const buttons = () => win.webContents.executeJavaScript("document.querySelectorAll('.charm-button').length")
+  async function move(dx, dy, through) {
+    point = { x: x + dx, y: y + dy }
+    await until(() => ignoring === through, `Expected click-through=${through} at ${dx},${dy} without mousemove`)
+  }
+  try {
+    await delay(100)
+    await move(139, 157, false)
+    await until(async () => await buttons() === 7, 'Hover should work while the chat window is in front')
+    await delay(460)
+    await move(8, 7, true)
+    await move(39, 134, false)
+    await move(-10, 157, true)
+    await until(async () => await buttons() === 0, 'Leaving the window should dismiss shortcuts')
+    await move(139, 157, false)
+    // A late forwarded move must not override the stationary system cursor.
+    ignoring = undefined
+    await win.webContents.executeJavaScript("window.dispatchEvent(new MouseEvent('mousemove', {clientX:8,clientY:7}))")
+    await until(() => ignoring === false, 'A stale move left the pet click-through')
+    await move(48, 157, true)
+  } finally {
+    screen.getCursorScreenPoint = cursor
+    win.setIgnoreMouseEvents = ignore
+  }
+}
+
 async function verify(win) {
   assert.equal(app.getPath('userData'), expected)
   assert.equal(app.getPath('sessionData'), installed ? expected : join(expected, 'cache'))
@@ -421,6 +461,7 @@ async function verify(win) {
   await page.executeJavaScript("document.querySelector('.chat-link').click()")
   const opened = () => BrowserWindow.getAllWindows().find(w => w !== win && w.isVisible())
   await until(opened, 'Expected greeting shortcut to open chat')
+  await verifyBackgroundHits(win)
   opened().close()
   await until(() => BrowserWindow.getAllWindows().length === 1, 'Expected chat to close')
 
@@ -463,6 +504,8 @@ async function verify(win) {
     // Let the back and tail finish folding before capturing the curled pose.
     await capturePet(win, action, { feed: 420, sleep: 960, wake: 760 }[action] ?? 350)
   }
+  // The wake motion starts before the head has risen from the curled pose.
+  await delay(680)
   // Inside the canvas bounds but in the transparent margin beside the body.
   await move(139, 157, true)
   await move(48, 157, false)

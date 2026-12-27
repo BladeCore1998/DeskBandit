@@ -149,8 +149,7 @@ function Pet() {
         hover.current.blocked = false
       }, 750)
     }
-    function hitTest(event: MouseEvent) {
-      const { clientX: x, clientY: y } = event
+    function hitTest(x: number, y: number, buttons = 0) {
       const target = document.elementFromPoint(x, y)
       const fur = target instanceof HTMLCanvasElement && hitBandit(target, x, y)
       const hit = !!press.current || !!target?.closest('[data-hit]') || fur
@@ -160,7 +159,7 @@ function Pet() {
           h.fromTray = false
           window.clearTimeout(h.exit)
           h.exit = undefined
-          if (fur && !h.blocked && !event.buttons) {
+          if (fur && !h.blocked && !buttons) {
             h.enter ??= window.setTimeout(() => setExpanded(true), 440)
           }
         } else leave()
@@ -170,6 +169,12 @@ function Pet() {
         desktop.setInteractive(hit)
       }
     }
+    function mouse(event: MouseEvent) {
+      hitTest(event.clientX, event.clientY, event.buttons)
+    }
+    const offCursor = desktop.onCursor(point => {
+      if (!press.current) hitTest(point?.x ?? -1, point?.y ?? -1)
+    })
     function key(event: KeyboardEvent) {
       if (event.key === 'Escape') collapse()
     }
@@ -181,17 +186,18 @@ function Pet() {
       hover.current.exit = window.setTimeout(collapse, 8000)
       setExpanded(true)
     })
-    window.addEventListener('mousemove', hitTest)
-    window.addEventListener('mouseup', hitTest)
+    window.addEventListener('mousemove', mouse)
+    window.addEventListener('mouseup', mouse)
     document.documentElement.addEventListener('mouseleave', leave)
     window.addEventListener('keydown', key)
     window.addEventListener('blur', collapse)
     return () => {
       off()
+      offCursor()
       window.clearTimeout(hover.current.enter)
       window.clearTimeout(hover.current.exit)
-      window.removeEventListener('mousemove', hitTest)
-      window.removeEventListener('mouseup', hitTest)
+      window.removeEventListener('mousemove', mouse)
+      window.removeEventListener('mouseup', mouse)
       document.documentElement.removeEventListener('mouseleave', leave)
       window.removeEventListener('keydown', key)
       window.removeEventListener('blur', collapse)

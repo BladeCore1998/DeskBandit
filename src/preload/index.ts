@@ -17,6 +17,7 @@ function subscribe<T>(channel: string, handler: (value: T) => void) {
 const pet: PetBridge = {
   drag: phase => ipcRenderer.send(channels.drag, phase),
   setInteractive: value => ipcRenderer.send(channels.interactive, value),
+  onCursor: handler => subscribe(channels.cursor, handler),
   openSheet: kind => ipcRenderer.send(channels.sheet, kind),
   onShortcuts: handler => subscribe(channels.shortcuts, handler),
   openChat: page => ipcRenderer.send(channels.chat, page),

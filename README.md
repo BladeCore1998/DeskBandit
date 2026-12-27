@@ -11,19 +11,22 @@ Bandit（小迪）是一只住在桌面上的小浣熊。点一下摸摸头，�
 
 ## 在 Windows x64 上运行
 
-**推荐使用便携版。** 本机优先打开 `release\DeskBandit-Portable-0.5.0\DeskBandit.exe`。自行构建时默认生成在 `release\DeskBandit-Portable\`。复制给其他电脑时，使用 `release` 中生成的 ZIP，完整解压到可写的文件夹再启动。请保留 EXE 旁的运行文件。两个发行版都已包含运行环境，无需另外安装 Node.js 或 pnpm。
+**推荐使用便携版。** 本机构建后打开 `release\DeskBandit-Portable\DeskBandit.exe`。复制给其他电脑时，使用 `release` 中生成的 ZIP，完整解压到可写的文件夹再启动。请保留 EXE 旁的运行文件。两个发行版都已包含运行环境，无需另外安装 Node.js 或 pnpm。
 
 | 版本 | 启动方式 | 数据目录 |
 | --- | --- | --- |
-| 便携版 | 解压 `DeskBandit-Portable-<版本>-x64.zip`，双击 `DeskBandit.exe` | EXE 旁边的 `data\` |
-| 安装版 | 运行 `DeskBandit-Setup-<版本>-x64.exe`，选择安装目录，使用快捷方式启动 | `%APPDATA%\DeskBandit\`，卸载默认保留 |
+| 便携版 | 将 `DeskBandit-Portable-<版本>-x64.zip` 解压到目标位置，双击 `DeskBandit\DeskBandit.exe` | EXE 旁边的 `data\` |
+| 安装版 | 运行 `DeskBandit-Setup-<版本>-x64.exe`，选择安装位置，使用快捷方式启动 | `%APPDATA%\DeskBandit\`，卸载默认保留 |
 | 源码运行 | 在已完成构建的项目里双击 `DeskBandit.cmd` 或执行 `pnpm start` | 项目根目录下的 `data\`，与发行版各自独立 |
 
-在小迪身旁点 **设置 → 数据目录** 可打开当前使用的文件夹。便携版目录无法写入时会提示并退出。安装版请选择单独的程序目录，避免与便携版或个人资料混放。当前发行包未做代码签名。
+从 0.5.1 开始，安装版和 ZIP 都自带 `DeskBandit` 程序目录。例如，选择 `E:\软件` 安装，或将 ZIP 直接解压到该位置，程序都在 `E:\软件\DeskBandit\DeskBandit.exe`。安装时已选中 `DeskBandit` 文件夹就不会再套一层。若要同时保留两种版本，请选择不同的父目录。
+
+在小迪身旁点 **设置 → 数据目录** 可打开当前使用的文件夹。便携版目录无法写入时会提示并退出。当前发行包未做代码签名。
 
 ### 更新和迁移
 
 - 先点 **设置 → 退出程序 → 确认退出**，再备份或更新。便携版可将新 ZIP 解压至新文件夹，然后把原来的 `data` 复制过去。也可以在退出后用新程序文件覆盖旧文件，保留 `data`。
+- 0.5.1 修复了 Windows 切换到其他应用后，点击小迪却点到背后窗口的问题。小迪周围的透明空白仍可点击穿透。
 - 0.5.0 可以打开 0.4 的数据库，保留旧问答、记忆、性格和上下文起点。旧对话没有日期，相伴天数从升级后第一次完成聊天开始计算。
 - 便携版与安装版不会自动复制或合并资料。旧版使用的 AppData 仍可由安装版读取。若要迁移，在两个程序都退出后，将来源目录的 `deskbandit.db` 和 `config.json`（如有）复制到空的目标数据目录。请先备份目标目录，覆盖数据库会替换已有记录。
 - 更换电脑或 Windows 用户后，系统可能无法解密旧密钥。此时请重新填写原服务地址、模型名称和密钥，以重新访问对应的本地记录。
@@ -168,7 +171,7 @@ pnpm dev
 | `pnpm package:portable` | 在 Windows x64 上构建便携文件夹和 ZIP |
 | `pnpm package:installer` | 构建 NSIS 安装程序 |
 | `pnpm package:win` | 一次构建两种发行版，成品保存在 `release\` |
-| `pnpm test:packages` | 在 `pnpm package:win` 之后运行。使用隔离副本验证两种发行版的桌面功能、模型进程和存储路径 |
+| `pnpm test:packages` | 在 `pnpm package:win` 之后运行。检查 ZIP 的顶层目录，使用解压后的便携版和安装版的隔离副本验证桌面功能、模型进程和存储路径 |
 
 修改源码后，重新执行 `pnpm build` 即可让双击启动器使用最新版本。生成发行包时请先退出要更新的便携版。首次打包可能需要联网下载构建工具。打包只取构建目录里的代码、应用图标和运行依赖，排除源码运行目录的个人数据与测试资料。请勿将 `out\packaging\` 下的临时构建目录作为长期运行位置。
 
