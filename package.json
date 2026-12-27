@@ -1,0 +1,40 @@
+{
+  "name": "deskbandit",
+  "productName": "DeskBandit",
+  "version": "0.5.0",
+  "license": "MIT",
+  "description": "Meet Bandit (小迪), a playful little raccoon on your desktop.",
+  "private": true,
+  "main": "./out/main/index.js",
+  "packageManager": "pnpm@11.12.0",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "test:desktop": "pnpm build && electron tests/desktop.cjs",
+    "test:packages": "node tests/packages.mjs",
+    "build": "pnpm typecheck && electron-vite build",
+    "start": "electron .",
+    "package:portable": "pnpm build && node scripts/package.mjs portable",
+    "package:installer": "pnpm build && node scripts/package.mjs installer",
+    "package:win": "pnpm build && node scripts/package.mjs portable && node scripts/package.mjs installer"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

@@ -1,0 +1,49 @@
+import type { Activity } from './chat.mts'
+import type { Voice } from './companion.mts'
+import type { PreviewChoice } from './motions.mts'
+import type { Speech } from './speech.mts'
+import type { Play, Sheet } from './shortcuts.mts'
+
+export const bandit = {
+  name: 'Bandit',
+  nameZh: '小迪',
+  species: '小浣熊'
+} as const
+
+export const petActions = ['pet', 'feed', 'sleep', 'wake', 'dance'] as const
+export type PetAction = typeof petActions[number]
+export type PetActivity = Activity | 'noted'
+export type PetSignal = PetActivity | { activity: 'replying' | 'done'; speech: Speech; replay?: boolean }
+export type PanelPage = 'chat' | 'album' | 'book'
+export type DragPhase = 'start' | 'move' | 'end'
+
+export const channels = {
+  drag: 'pet:drag',
+  interactive: 'pet:interactive',
+  shortcuts: 'pet:shortcuts',
+  sheet: 'pet:sheet',
+  choose: 'pet:choose',
+  chat: 'pet:chat',
+  preview: 'pet:preview',
+  confirming: 'pet:confirming',
+  activity: 'pet:activity',
+  voice: 'pet:voice',
+  checkIn: 'pet:check-in',
+  observed: 'pet:observed',
+  action: 'pet:action'
+} as const
+
+export interface PetBridge {
+  drag(phase: DragPhase): void
+  setInteractive(value: boolean): void
+  openSheet(kind: Sheet): void
+  onShortcuts(handler: () => void): () => void
+  openChat(page?: PanelPage): void
+  onPreview(handler: (motion: PreviewChoice) => void): () => void
+  onConfirming(handler: (waiting: boolean) => void): () => void
+  observe(action: PetAction): void
+  onActivity(handler: (signal: PetSignal) => void): () => void
+  onVoice(handler: (voice: Voice) => void): () => void
+  checkIn(): void
+  onAction(handler: Play): () => void
+}

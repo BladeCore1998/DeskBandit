@@ -1,0 +1,74 @@
+.shortcuts-arc {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.charm-button {
+  --tint: #ffe4b6;
+  position: absolute;
+  top: calc(var(--y) - 29px);
+  left: calc(50% + var(--x) - 28px);
+  padding: 0;
+  background: none;
+  border: 0;
+  width: 56px;
+  height: 62px;
+  font: inherit;
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #4b2d21;
+  outline: none;
+  animation: burst .32s cubic-bezier(.18,.8,.32,1.26) var(--delay) both;
+  filter: drop-shadow(0 3px 2px #341a1740);
+}
+.charm-button[data-tool="book"] { --tint: #bce8d8; }
+.charm-button[data-tool="chat"] { --tint: #ffc7b5; }
+.charm-button[data-tool="dance"] { --tint: #ffcee3; }
+.charm-button[data-tool="album"] { --tint: #d8cbf5; }
+.charm-button[data-tool="sleep"] { --tint: #cfcffd; }
+.charm-button[data-tool="settings"] { --tint: #c0e0f2; }
+.charm-disc {
+  width: 49px;
+  height: 49px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(#fffcf3 2%, var(--tint) 95%);
+  box-shadow: inset 0 2px 0 white, inset 0 -4px 0 #83351b18, 0 0 0 2px #fff7e4;
+  border: 2px solid #583528;
+}
+.charm-disc .charm { width: 36px; height: 36px; margin-top: -3px; }
+.charm-button > * { pointer-events: none; transition: transform .16s ease-out; }
+.charm-name {
+  background: #fff9e9;
+  border: 1.7px solid #583528;
+  box-shadow: 0 0 0 1.5px #fff7e4;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: bold;
+  white-space: nowrap;
+  border-radius: 12px;
+  padding: 0 7px;
+  min-width: 43px;
+  margin-top: -9px;
+}
+.charm-button:is(:hover, :focus-visible) .charm-disc {
+  transform: translateY(-1px) scale(1.07) rotate(-7deg);
+  background: var(--tint);
+  box-shadow: inset 0 2px 0 white, inset 0 -4px 0 #83351b20, 0 0 0 2px #fff7e4, 0 0 0 4px #ffae54;
+}
+.charm-button:is(:hover,:focus-visible) .charm-name { background: #ffdb82; transform: translateY(2px); }
+.charm-button:active .charm-disc { transform: scale(.94); }
+@keyframes burst {
+  from { transform: translate(calc(var(--x) * -.83),calc((153px - var(--y)) * .84)) scale(.12) rotate(-20deg); opacity: 0; }
+  45% { opacity: 1; }
+  to { transform: translate(0,0) scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .charm-button > * { transition: none; }
+}

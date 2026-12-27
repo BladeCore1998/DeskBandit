@@ -1,0 +1,303 @@
+import { useCallback, useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
+import { createRoot } from 'react-dom/client'
+import { bandit, type PetBridge, type PetAction, type PetActivity } from '../../shared/bandit.mts'
+import type { ChatBridge } from '../../shared/chat.mts'
+import { clipMs, type PreviewChoice } from '../../shared/motions.mts'
+import { demoLineMs, dialogue } from '../../shared/speech.mts'
+import type { Voice } from '../../shared/companion.mts'
+import { ChatPanel } from './ChatPanel'
+import { actionDuration, initialState, presentation, reactTo } from './behavior.mts'
+import { Bandit, hitBandit } from './Bandit'
+import { MotionAudio } from './MotionAudio'
+import { layoutSpeech, SpeechBubble } from './SpeechBubble'
+import { Shortcuts } from './Shortcuts'
+import { InteractionSheet } from './InteractionSheet'
+import { isPage, type SheetBridge, type Shortcut } from '../../shared/shortcuts.mts'
+import './pet.css'
+
+declare global {
+  interface Window { deskBandit: PetBridge; banditChat?: ChatBridge; banditSheet?: SheetBridge }
+}
+document.title = `DeskBandit · ${bandit.nameZh}`
+const desktop = window.deskBandit
+const demo = desktop && layoutSpeech({ lines: dialogue, more: false })
+type Playback = ReturnType<typeof layoutSpeech> & { index: number; restart: { id: number } }
+
+function Pet() {
+  const [state, dispatch] = useReducer(reactTo, initialState)
+  const [dragging, setDragging] = useState(false)
+  const [activity, setActivity] = useState<PetActivity>('idle')
+  const [confirming, setConfirming] = useState(false)
+  const [nodding, setNodding] = useState(false)
+  const [count, setCount] = useState(0)
+  const [expanded, setExpanded] = useState(false)
+  const [preview, setPreview] = useState<{ motion: PreviewChoice; step: number }>()
+  const [speech, setSpeech] = useState<Playback>()
+  const speechUntil = useRef(0)
+  const currentVoice = useRef<Voice>('playful')
+  const greeted = useRef(false)
+  const press = useRef<{ x: number; y: number; lastScreenX: number; moved: boolean } | null>(null)
+  const movement = useRef({ speed: 0, at: 0 })
+  const hover = useRef<{ enter?: number; exit?: number; blocked: boolean; fromTray?: boolean }>({ blocked: false })
+  const sleeping = state.pose === 'sleep'
+
+  function collapse() {
+    window.clearTimeout(hover.current.enter)
+    window.clearTimeout(hover.current.exit)
+    hover.current = { blocked: true }
+    setExpanded(false)
+  }
+  function choose(item: Shortcut) {
+    collapse()
+    if (isPage(item)) desktop.openChat(item)
+    else desktop.openSheet(item)
+  }
+  function act(action: PetAction, units = 0) {
+    collapse()
+    setCount(units)
+    setPreview(undefined)
+    setNodding(action === 'sleep')
+    desktop.observe(sleeping && action === 'pet' ? 'wake' : action)
+    dispatch({ action, voice: currentVoice.current })
+  }
+  useEffect(() => desktop.onAction(act), [sleeping])
+  useEffect(() => desktop.onVoice(value => { currentVoice.current = value }), [])
+  useEffect(() => {
+    if (greeted.current || state.pose !== 'idle' || activity !== 'idle' || dragging || preview || expanded || confirming) return
+    const timer = window.setTimeout(() => {
+      greeted.current = true
+      if (!document.hidden) desktop.checkIn()
+    }, 650)
+    return () => window.clearTimeout(timer)
+  }, [state.pose, activity, dragging, preview, expanded, confirming])
+  useEffect(() => desktop.onActivity(signal => {
+    if (typeof signal === 'string') {
+      setActivity(signal)
+      setSpeech(undefined)
+      return
+    }
+    if (sleeping || (document.hidden && !signal.replay)) {
+      setActivity('idle')
+      setSpeech(undefined)
+      return
+    }
+    const layout = layoutSpeech(signal.speech)
+    setActivity(signal.activity)
+    setSpeech(previous => {
+      if (previous && !signal.replay) return { ...previous, ...layout }
+      return { ...layout, index: 0, restart: { id: (previous?.restart.id ?? 0) + 1 } }
+    })
+  }), [sleeping])
+  const advance = useCallback(() => {
+    setSpeech(previous => {
+      if (!previous || previous.index + 1 >= previous.pages.length) return
+      return { ...previous, index: previous.index + 1, restart: { id: previous.restart.id + 1 } }
+    })
+  }, [])
+  useEffect(() => {
+    if (speech && (sleeping || confirming)) {
+      setSpeech(undefined)
+      setActivity('idle')
+    }
+  }, [sleeping, confirming, speech])
+  useEffect(() => desktop.onConfirming(setConfirming), [])
+  useEffect(() => desktop.onPreview(motion => {
+    collapse()
+    if (motion !== 'idle') dispatch('settle')
+    setPreview(motion === 'idle' ? undefined : { motion, step: 0 })
+  }), [])
+  useEffect(() => {
+    if (!preview) return
+    const { motion, step } = preview
+    const timer = window.setTimeout(() => {
+      setPreview(motion === 'dialogue' && step + 1 < demo.pages.length ? { motion, step: step + 1 } : undefined)
+    }, motion === 'dialogue' ? demoLineMs : clipMs(motion))
+    return () => window.clearTimeout(timer)
+  }, [preview])
+  useEffect(() => {
+    if (speech || !['done', 'noted', 'error'].includes(activity)) return
+    const timer = window.setTimeout(() => setActivity('idle'), clipMs(activity === 'error' ? 'shy' : 'proud'))
+    return () => window.clearTimeout(timer)
+  }, [activity, speech])
+  useEffect(() => {
+    if (!nodding) return
+    // Settle into the curled pose at the lowest point of the head nod.
+    const timer = window.setTimeout(() => setNodding(false), clipMs('doze') * 0.64)
+    return () => window.clearTimeout(timer)
+  }, [nodding])
+  useEffect(() => {
+    const ms = actionDuration(state.pose, count)
+    if (ms === null) return
+    const timeout = window.setTimeout(() => {
+      dispatch(sleeping ? { action: 'wake', voice: currentVoice.current } : 'settle')
+    }, ms)
+    return () => window.clearTimeout(timeout)
+  }, [state, count, sleeping])
+
+  useEffect(() => {
+    let interactive = false
+    function leave() {
+      const h = hover.current
+      if (h.fromTray) return
+      window.clearTimeout(h.enter)
+      h.enter = undefined
+      h.blocked = false
+      // Keep the arc available while the mouse is moving across transparent gaps.
+      window.clearTimeout(h.exit)
+      h.exit = window.setTimeout(() => {
+        collapse()
+        hover.current.blocked = false
+      }, 750)
+    }
+    function hitTest(event: MouseEvent) {
+      const { clientX: x, clientY: y } = event
+      const target = document.elementFromPoint(x, y)
+      const fur = target instanceof HTMLCanvasElement && hitBandit(target, x, y)
+      const hit = !!press.current || !!target?.closest('[data-hit]') || fur
+      if (!press.current) {
+        if (fur || target?.closest('.charm-button')) {
+          const h = hover.current
+          h.fromTray = false
+          window.clearTimeout(h.exit)
+          h.exit = undefined
+          if (fur && !h.blocked && !event.buttons) {
+            h.enter ??= window.setTimeout(() => setExpanded(true), 440)
+          }
+        } else leave()
+      }
+      if (interactive !== hit) {
+        interactive = hit
+        desktop.setInteractive(hit)
+      }
+    }
+    function key(event: KeyboardEvent) {
+      if (event.key === 'Escape') collapse()
+    }
+    const off = desktop.onShortcuts(() => {
+      collapse()
+      // The tray may be on a different monitor. Start normal leave handling
+      // only after the pointer actually reaches Bandit or a shortcut.
+      hover.current.fromTray = true
+      hover.current.exit = window.setTimeout(collapse, 8000)
+      setExpanded(true)
+    })
+    window.addEventListener('mousemove', hitTest)
+    window.addEventListener('mouseup', hitTest)
+    document.documentElement.addEventListener('mouseleave', leave)
+    window.addEventListener('keydown', key)
+    window.addEventListener('blur', collapse)
+    return () => {
+      off()
+      window.clearTimeout(hover.current.enter)
+      window.clearTimeout(hover.current.exit)
+      window.removeEventListener('mousemove', hitTest)
+      window.removeEventListener('mouseup', hitTest)
+      document.documentElement.removeEventListener('mouseleave', leave)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('blur', collapse)
+    }
+  }, [])
+
+  function start(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || !event.isPrimary) return
+    if (event.target instanceof HTMLCanvasElement && !hitBandit(event.target, event.clientX, event.clientY)) return
+    collapse()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    press.current = { x: event.clientX, y: event.clientY, lastScreenX: event.screenX, moved: false }
+    movement.current = { speed: 0, at: performance.now() }
+    desktop.drag('start')
+  }
+
+  function move(event: PointerEvent<HTMLButtonElement>) {
+    const p = press.current
+    if (!p || !event.isPrimary) return
+    // The window is stationary until the pointer moves four local pixels.
+    if (!p.moved && Math.hypot(event.clientX - p.x, event.clientY - p.y) >= 4) {
+      p.moved = true
+      setPreview(undefined)
+      setDragging(true)
+    }
+    if (p.moved) {
+      const at = performance.now()
+      const speed = (event.screenX - p.lastScreenX) / Math.max(1, at - movement.current.at)
+      movement.current = { speed, at }
+      p.lastScreenX = event.screenX
+      desktop.drag('move')
+    }
+  }
+
+  function finish(cancelled: boolean) {
+    const p = press.current
+    if (!p) return
+    press.current = null
+    desktop.drag('end')
+    setDragging(false)
+    if (!cancelled && !p.moved) act('pet')
+  }
+
+  const sample = preview?.motion === 'dialogue' ? demo.pages[preview.step] : undefined
+  const line = speech?.pages[speech.index]
+  const feedback = presentation(state, dragging, preview?.motion === 'dialogue' ? undefined : preview?.motion,
+    activity, confirming, line?.action)
+  const page = !dragging && (sample || (feedback.speaking ? line : undefined))
+  const motion = page ? page.action : feedback.motion
+  const message = page ? '' : feedback.message
+  const token = page ? preview ?? speech?.restart : undefined
+  const pose = motion === 'sleep' && nodding && !preview ? 'doze' : motion
+  const welcome = state === initialState && motion === 'greet'
+  const restart = token ?? preview ?? (motion === 'happy' || motion === 'snack' || motion === 'dance' ? state : undefined)
+  const next = !!speech && speech.index + 1 < speech.pages.length
+  const finishSpeech = useCallback(() => {
+    setSpeech(undefined)
+    setActivity('idle')
+  }, [])
+  return (
+    <main className={`stage ${state.pose}${dragging ? ' dragging' : ''}`} data-activity={activity}>
+      <MotionAudio pose={pose} state={state} preview={preview} speech={token} count={count}/>
+      {page && !expanded && <SpeechBubble page={page} speechUntil={speechUntil}
+        key={sample ? 'demo' + preview?.step : 'line' + speech?.restart.id}
+        advance={sample ? undefined : next ? advance : finishSpeech} next={next}
+        more={speech?.more} waiting={!next && activity === 'replying'}/>}
+      {message && !dragging && !expanded && (
+        <div className="bubble" role="status" key={motion + state.pats}>
+          <strong>{message}</strong>
+          {welcome && <div className="shortcuts">
+            <button className="chat-link" data-hit="" onClick={() => desktop.openChat()}>和我聊聊</button>
+            <button className="chat-link" data-hit="" onClick={() => desktop.openChat('album')}>动作簿</button>
+          </div>}
+          {motion === 'confirm' && <button className="chat-link" data-hit="" onClick={() => desktop.openChat()}>查看详情 ↗</button>}
+        </div>
+      )}
+      <button
+        className="pet"
+        aria-label={`${bandit.species}${bandit.nameZh}，${sleeping ? '叫醒' : '摸摸头'}`}
+        onPointerDown={start}
+        onPointerMove={move}
+        onPointerUp={event => { if (event.button === 0) finish(false) }}
+        onLostPointerCapture={() => finish(true)}
+        onPointerCancel={() => finish(true)}
+        onClick={event => { if (event.detail === 0) act('pet') }}
+        aria-expanded={expanded}
+        onContextMenu={event => {
+          event.preventDefault()
+          collapse()
+          if (!expanded && !press.current) setExpanded(true)
+        }}
+        onKeyDown={event => {
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault()
+            setExpanded(true)
+          }
+        }}
+      >
+        <Bandit pose={pose} restart={restart} movement={movement} speechUntil={page ? speechUntil : undefined} />
+      </button>
+      {expanded && !dragging && <Shortcuts sleeping={sleeping} onChoose={choose}/>}
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(
+  window.banditSheet ? <InteractionSheet bridge={window.banditSheet}/> :
+  window.banditChat ? <ChatPanel chat={window.banditChat}/> : <Pet />
+)

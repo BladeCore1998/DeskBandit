@@ -1,0 +1,65 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { channels, type PetAction, type PetBridge, type PetSignal, type PanelPage } from '../shared/bandit.mts'
+import { chatChannels, type ChatBridge, type Progress } from '../shared/chat.mts'
+import type { PreviewChoice } from '../shared/motions.mts'
+import type { Voice } from '../shared/companion.mts'
+import { isPage, isSheet, type SheetBridge } from '../shared/shortcuts.mts'
+
+const page = process.argv.find(arg => arg.startsWith('--deskbandit-page='))?.split('=')[1]
+const sheet = process.argv.find(arg => arg.startsWith('--deskbandit-sheet='))?.split('=')[1]
+
+function subscribe<T>(channel: string, handler: (value: T) => void) {
+  const listener = (_: IpcRendererEvent, value: T) => handler(value)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.off(channel, listener)
+}
+
+const pet: PetBridge = {
+  drag: phase => ipcRenderer.send(channels.drag, phase),
+  setInteractive: value => ipcRenderer.send(channels.interactive, value),
+  openSheet: kind => ipcRenderer.send(channels.sheet, kind),
+  onShortcuts: handler => subscribe(channels.shortcuts, handler),
+  openChat: page => ipcRenderer.send(channels.chat, page),
+  onPreview: handler => subscribe<PreviewChoice>(channels.preview, handler),
+  onConfirming: handler => subscribe<boolean>(channels.confirming, handler),
+  observe: action => ipcRenderer.send(channels.observed, action),
+  onActivity: handler => subscribe<PetSignal>(channels.activity, handler),
+  checkIn: () => ipcRenderer.send(channels.checkIn),
+  onVoice(handler) {
+    const off = subscribe<Voice>(channels.voice, handler)
+    ipcRenderer.send(channels.voice)
+    return off
+  },
+  onAction(handler) {
+    const listener = (_: IpcRendererEvent, action: PetAction, count?: number) => handler(action, count)
+    ipcRenderer.on(channels.action, listener)
+    return () => ipcRenderer.off(channels.action, listener)
+  }
+}
+
+const chat: ChatBridge = {
+  initialPage: isPage(page) ? page : 'chat',
+  onPage: listener => subscribe<PanelPage>(chatChannels.page, listener),
+  preview: motion => ipcRenderer.send(chatChannels.preview, motion),
+  setConfirming: waiting => ipcRenderer.send(chatChannels.confirming, waiting),
+  read: () => ipcRenderer.invoke(chatChannels.read),
+  save: input => ipcRenderer.invoke(chatChannels.save, input),
+  change: action => ipcRenderer.invoke(chatChannels.change, action),
+  send: text => ipcRenderer.invoke(chatChannels.send, text),
+  replay: () => ipcRenderer.invoke(chatChannels.replay),
+  cancel: () => ipcRenderer.invoke(chatChannels.cancel),
+  clear: () => ipcRenderer.invoke(chatChannels.clear),
+  onProgress: handler => subscribe<Progress>(chatChannels.progress, handler)
+}
+
+if (isSheet(sheet)) {
+  const controls: SheetBridge = {
+    kind: sheet,
+    choose: index => ipcRenderer.send(channels.choose, index)
+  }
+  contextBridge.exposeInMainWorld('banditSheet', controls)
+} else if (isPage(page)) {
+  contextBridge.exposeInMainWorld('banditChat', chat)
+} else {
+  contextBridge.exposeInMainWorld('deskBandit', pet)
+}

@@ -1,0 +1,237 @@
+import {
+  app, BrowserWindow, dialog, ipcMain, nativeImage, screen, shell, Tray,
+  type IpcMainEvent, type Point
+} from 'electron'
+import { join } from 'node:path'
+import { bandit, channels, petActions, type PanelPage } from '../shared/bandit.mts'
+import { isPage, isSheet, sheets, type Sheet } from '../shared/shortcuts.mts'
+import { chatChannels } from '../shared/chat.mts'
+import { isPreview } from '../shared/motions.mts'
+import { besidePet, defaultPosition, keepOnScreen, size } from './position.mts'
+import { attachChat } from './agent/controller'
+import { prepareProfile, profilePaths, readDistribution } from './profile.mts'
+
+app.setName('DeskBandit')
+const title = `DeskBandit · ${bandit.name}（${bandit.nameZh}）`
+
+const preferences = {
+  preload: join(__dirname, '../preload/index.js'),
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false
+}
+
+async function loadWindow(win: BrowserWindow) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', event => event.preventDefault())
+  win.webContents.on('will-attach-webview', event => event.preventDefault())
+  win.webContents.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
+  win.webContents.session.setPermissionCheckHandler(() => false)
+  const devURL = process.env.ELECTRON_RENDERER_URL
+  if (import.meta.env.DEV && devURL) await win.loadURL(devURL)
+  else await win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+async function launch(edition: string) {
+  const icon = nativeImage.createFromPath(join(__dirname, '../../resources/deskbandit.png'))
+  const win = new BrowserWindow({
+    title,
+    icon,
+    ...size,
+    ...defaultPosition(screen.getPrimaryDisplay().workArea),
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    fullscreenable: false,
+    webPreferences: preferences
+  })
+
+  let panel: BrowserWindow | undefined
+  const observe = attachChat(win, () => panel)
+  function openChat(page: PanelPage = 'chat') {
+    if (panel) {
+      panel.webContents.send(chatChannels.page, page)
+      if (panel.isMinimized()) panel.restore()
+      panel.show()
+      panel.focus()
+      return
+    }
+    const pet = win.getBounds()
+    const area = screen.getDisplayMatching(pet).workArea
+    const bounds = besidePet(pet, area, 400, 560)
+    const chat = new BrowserWindow({
+      title: `和${bandit.nameZh}聊天`, icon, ...bounds,
+      minWidth: Math.min(340, bounds.width), minHeight: Math.min(420, bounds.height),
+      backgroundColor: '#fffbf2', frame: false, show: false, maximizable: false,
+      webPreferences: { ...preferences, additionalArguments: ['--deskbandit-page=' + page] }
+    })
+    panel = chat
+    chat.once('closed', () => {
+      panel = undefined
+      if (!win.isDestroyed()) win.webContents.send(channels.confirming, false)
+    })
+    void loadWindow(chat).then(() => {
+      if (!chat.isDestroyed()) chat.show()
+    }).catch(() => {
+      if (!chat.isDestroyed()) chat.destroy()
+      console.error(`无法打开${bandit.nameZh}的对话窗口。`)
+    })
+  }
+
+  const tray = new Tray(icon.resize({ width: 32, height: 32 }))
+  tray.setToolTip(title)
+  let sheet: { window: BrowserWindow; kind: Sheet } | undefined
+  let dragOffset: Point | null = null
+
+  function moveTo(point: Point) {
+    // On fractional Windows scaling, setPosition can reuse an outward-rounded
+    // window size on every move. Always supply the original size in DIPs.
+    win.setBounds({ x: point.x, y: point.y, ...size })
+  }
+
+  function resetPosition() {
+    moveTo(defaultPosition(screen.getPrimaryDisplay().workArea))
+    showPet()
+  }
+
+  function showPet() {
+    win.showInactive()
+  }
+
+  function openSheet(kind: Sheet) {
+    sheet?.window.close()
+    const pet = win.getBounds()
+    const area = screen.getDisplayMatching(pet).workArea
+    const popup = new BrowserWindow({
+      title: sheets[kind].title + ' · ' + edition, icon, parent: win,
+      ...besidePet(pet, area, 302, 256),
+      alwaysOnTop: true, skipTaskbar: true, transparent: true, hasShadow: false,
+      frame: false, resizable: false, show: false, fullscreenable: false,
+      webPreferences: { ...preferences, additionalArguments: ['--deskbandit-sheet=' + kind] }
+    })
+    sheet = { window: popup, kind }
+    popup.once('closed', () => { if (sheet?.window === popup) sheet = undefined })
+    popup.once('blur', () => { if (sheet?.window === popup && !popup.isDestroyed()) popup.close() })
+    void loadWindow(popup).then(() => {
+      if (sheet?.window === popup && !popup.isDestroyed()) popup.show()
+    }).catch(() => {
+      if (!popup.isDestroyed()) popup.destroy()
+      console.error(`无法打开${bandit.nameZh}的互动窗口。`)
+    })
+  }
+
+  function trusted(event: IpcMainEvent) {
+    return event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
+  }
+
+  // Only the painted character should intercept mouse clicks on Windows and macOS.
+  const canForward = process.platform === 'win32' || process.platform === 'darwin'
+  if (canForward) win.setIgnoreMouseEvents(true, { forward: true })
+  ipcMain.on(channels.interactive, (event, value) => {
+    if (!canForward || !trusted(event) || typeof value !== 'boolean') return
+    if (value) win.setIgnoreMouseEvents(false)
+    else win.setIgnoreMouseEvents(true, { forward: true })
+  })
+  ipcMain.on(channels.sheet, (event, kind) => {
+    if (trusted(event) && isSheet(kind)) openSheet(kind)
+  })
+  ipcMain.on(channels.choose, async (event, index) => {
+    if (!sheet || sheet.window.isDestroyed() || event.sender !== sheet.window.webContents ||
+      event.senderFrame !== event.sender.mainFrame) return
+    const { window: popup, kind } = sheet
+    if (!Number.isInteger(index) || index < 0 || index >= sheets[kind].options.length) return
+    sheet = undefined
+    popup.close()
+    if (kind !== 'settings') {
+      win.webContents.send(channels.action, kind, sheets[kind].counts[index])
+      return
+    }
+    if (index === 0) win.hide()
+    if (index === 1) resetPosition()
+    if (index === 2) {
+      const folder = app.getPath('userData')
+      const error = await shell.openPath(folder)
+      if (error) dialog.showErrorBox('无法打开数据目录', folder + '\n' + error)
+    }
+    if (index === 3) app.quit()
+  })
+  ipcMain.on(channels.chat, (event, page) => {
+    if (trusted(event)) openChat(isPage(page) ? page : 'chat')
+  })
+  function fromPanel(event: IpcMainEvent) {
+    return panel && !panel.isDestroyed() && event.sender === panel.webContents &&
+      event.senderFrame === panel.webContents.mainFrame
+  }
+  ipcMain.on(chatChannels.preview, (event, motion) => {
+    if (!fromPanel(event) || (motion !== 'dialogue' && !isPreview(motion))) return
+    if (!win.isVisible() && motion !== 'idle') showPet()
+    win.webContents.send(channels.preview, motion)
+  })
+  ipcMain.on(chatChannels.confirming, (event, waiting) => {
+    if (fromPanel(event) && typeof waiting === 'boolean') win.webContents.send(channels.confirming, waiting)
+  })
+  ipcMain.on(channels.observed, (event, action) => {
+    if (trusted(event) && petActions.includes(action)) observe(action)
+  })
+  ipcMain.on(channels.drag, (event, phase) => {
+    if (!trusted(event)) return
+    // Use desktop DIPs for the entire drag, even across mixed-DPI displays.
+    const cursor = screen.getCursorScreenPoint()
+    if (phase === 'start') {
+      const [x, y] = win.getPosition()
+      dragOffset = { x: cursor.x - x, y: cursor.y - y }
+    } else if (phase === 'move' && dragOffset) {
+      moveTo({ x: cursor.x - dragOffset.x, y: cursor.y - dragOffset.y })
+    } else if (phase === 'end' && dragOffset) {
+      dragOffset = null
+      const [x, y] = win.getPosition()
+      moveTo(keepOnScreen({ x, y }, screen.getDisplayNearestPoint(cursor).workArea))
+    }
+  })
+
+  tray.on('click', showPet)
+  tray.on('right-click', () => {
+    win.show()
+    win.webContents.send(channels.shortcuts)
+  })
+  app.on('second-instance', showPet)
+  app.on('activate', showPet)
+  screen.on('display-removed', resetPosition)
+  win.on('closed', () => {
+    tray.destroy()
+    app.quit()
+  })
+
+  await loadWindow(win)
+  resetPosition()
+}
+
+async function start() {
+  const appDir = app.getAppPath()
+  const mode = app.isPackaged ? readDistribution(appDir) : 'portable'
+  const project = app.isPackaged ? undefined : process.env.DESKBANDIT_TEST_ROOT || appDir
+  const paths = profilePaths(mode, process.execPath, app.getPath('appData'), project)
+  const edition = mode === 'portable' ? '便携版' : '安装版'
+  try {
+    prepareProfile(paths)
+    // Both the instance lock and Chromium must see the chosen profile on first use.
+    app.setPath('userData', paths.root)
+    app.setPath('sessionData', paths.session)
+    app.setPath('crashDumps', paths.crashes)
+    app.setAppLogsPath(paths.logs)
+  } catch {
+    const hint = mode === 'portable' ? '请把整个便携版文件夹放到可写的位置，并检查剩余空间。' : '请检查用户目录权限和剩余空间。'
+    throw new Error(`${edition}无法写入数据目录。\n${paths.root}\n${hint}`)
+  }
+  if (!app.requestSingleInstanceLock()) return app.quit()
+  return app.whenReady().then(() => launch(edition))
+}
+
+void start().catch(error => {
+  dialog.showErrorBox('DeskBandit 无法启动', String(error.message ?? error))
+  app.exit(1)
+})
