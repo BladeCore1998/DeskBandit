@@ -1,4 +1,4 @@
-import type { Pose } from './pose.mts'
+import { modelSize, type Pose } from './pose.mts'
 
 type Color = string | CanvasGradient
 type Snack = Pose['noodle']
@@ -15,8 +15,8 @@ function path(data: string) {
 }
 
 // Bandit C. The shoulder plane is mirrored around x=500. Feet rest at y=1490.
-export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: number) {
-  const { st, hip, wig, lean, dip, sw, air, noodle, secondHeart, heartTime, curl, breath, lag } = pose
+export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: number, offsetX = 0) {
+  const { st, hip, wig, lean, dip, sw, air, noodle, secondHeart, heartTime, curl, breath, lag, bodyTurn } = pose
   const { PI, sin, cos, abs, hypot, min, max } = Math,
     rad = PI / 180,
     τ = PI * 2,
@@ -144,7 +144,8 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     })
     restore()
     save()
-    tr(0, chin)
+    tr(34 * st.turn, chin)
+    rotate(500, 350, 0, 1 - 0.06 * abs(st.turn))
     sym((d) => {
       const y = 271 + 1 * d
       save()
@@ -198,6 +199,7 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
       draw('M-28 0 C-22 -17 14 -11 39 17 C12 4 -4 5 -21 4 Q-28 4 -28 0Z', '#44302a')
       restore()
     })
+    tr(16 * st.turn, 0)
     el(500, 409, 79, 18, '#61433c80')
     const muzzle =
       'M498 299C469 287 449 317 424 334 Q408 347 390 355 L409 353 Q382 381 416 402 Q490 452 580 405 Q607 388 595 372 L617 379 Q590 358 582 339 C560 322 528 291 498 299Z'
@@ -273,7 +275,8 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     sym((d) => {
       save()
       const u = dangling
-      tr(204 + u * 17, 1414 - u * 19 + swing * d * 14)
+      const foot = d < 0 ? pose.leftFoot : pose.rightFoot
+      tr(204 + u * 17 + d * foot.x, 1414 - u * 19 + swing * d * 14 - foot.lift, d * foot.pitch)
       rotate(-56, 2, u * (48 + 14 * d * swing), 1, 0.99 + u * 0.06)
       draw(
         'M-86 -47 C-27 -48 -11 -7 31 2 Q69 11 71 44 Q71 61 54 62 Q38 78 12 70 Q-5 84 -24 76 C-71 62 -116 60 -89 2 Z',
@@ -337,18 +340,12 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     draw('M451 1007 Q443 1101 490 1138 Q440 1114 451 1007M485 1125Q473 1081 561 1011Q486 1085 485 1125', '#6c4a3e')
     restore()
   }
-  function bib(dy: number) {
-    save()
-    tr(0, dy)
+  function bib() {
     const chest =
       'M500 427 Q661 395 755 518 L713 501 Q770 541 771 579 L703 547 Q732 571 738 608 L696 580 Q710 614 714 645 L633 585 Q699 666 668 736 Q653 684 600 654 Q656 742 591 839 Q611 792 561 754 Q574 832 508 889 Q524 842 480 776 Q464 808 465 852 Q422 830 406 752 L395 807 Q357 739 395 663 Q351 670 325 736 Q305 688 343 626 L293 660 Q294 611 320 556 L235 578 Q245 544 290 501 L250 519 Q316 394 500 427Z'
     draw(chest, gr(490, 565, 326, '#f2d5c1', '#eac9b3', '#dfbda6', '#c49f8b'))
+    collar()
     sym(() => {
-      draw(
-        'M0 450 C83 418 189 433 258 517 L214 502 Q261 540 271 579 L229 555 Q217 537 187 519 L202 551 Q116 505 66 523 L129 478 Q41 496 0 529Z',
-        lin(107, 447, 123, 552, '#9b7363', '#eaccb9', '#f7ddca')
-      )
-      l('M0 449 C83 418 189 433 258 517 L218 504 Q263 533 271 579 L223 550', ink, 10)
       draw(
         'M0 508 Q41 454 137 471 L121 474 Q166 478 195 500 Q96 471 0 529M111 553 Q173 564 220 611 L169 591 L193 639 Q154 587 111 553',
         '#90645366'
@@ -356,7 +353,20 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
       draw('M179 631Q125 604 88 563Q158 632 152 703 L143 666 Q181 706 176 736 Q185 689 150 635Z', '#95685652')
     })
     draw('M334 464 Q463 459 515 525 Q559 477 642 464 Q542 407 334 464Z', '#67473562')
-    restore()
+  }
+  function collar(overArms = false) {
+    sym(() => {
+      if (overArms) clip('M99 485H310V650H99Z')
+      draw(
+        'M0 450 C83 418 189 433 258 517 L214 502 Q261 540 271 579 L229 555 Q217 537 187 519 L202 551 Q116 505 66 523 L129 478 Q41 496 0 529Z',
+        lin(107, 447, 123, 552, '#9b7363', '#eaccb9', '#f7ddca')
+      )
+      if (overArms) {
+        draw('M102 497 Q172 471 227 519 Q251 544 266 575 L216 549 L230 584 Q198 568 169 566 L183 589 Q136 558 99 546 L125 526Z',
+          lin(156, 495, 167, 579, '#f3d3bc', '#f7ddca', '#e7bfa5'))
+      }
+      l('M0 449 C83 418 189 433 258 517 L218 504 Q263 533 271 579 L223 550', ink, 10)
+    })
   }
   function tail(wig = 0, loose = 0) {
     save()
@@ -390,8 +400,8 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
 
   // Joint tuple: shoulder x/y, elbow x/y, wrist x/y, paw angle, spread, grip, scale.
   // Draw the arms behind the face, then the paws in front of the face and snack.
-  function limb(q: number[], pass: 1 | 2) {
-    const [ax, ay, ex, ey, wx, wy, angle, spread = 0, grip = 0, thin = 1] = q
+  function limb(side: number, pass: 1 | 2, chestEdge?: string) {
+    const [ax, ay, ex, ey, wx, wy, angle, spread = 0, grip = 0, thin = 1] = side > 0 ? pose.right : pose.left
     if (pass === 1) {
       const S = [ax, ay],
         E = [ex, ey],
@@ -409,9 +419,11 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
         n = norm(v),
         m = norm(z)
 
+      // Tuck the far shoulder under the ruff in three-quarter view.
+      const inset = 12 * max(0, side * bodyTurn)
       const R = 74 * thin,
         beta = 0.555 * R,
-        A = add(S, n, 68 * thin),
+        A = add(S, n, (68 - inset) * thin),
         B = add(S, n, -64 * thin),
         OUT = add(E, n, R),
         IN = add(E, n, -R),
@@ -419,7 +431,7 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
         V = add(E, m, -R),
         C = add(W, m, 39 * thin),
         D = add(W, m, -39 * thin)
-      const topOut = pts('M', A, 'C', add(add(S, v, 46), n, 85 * thin), add(add(E, v, -60), n, 85 * thin), OUT)
+      const topOut = pts('M', A, 'C', add(add(S, v, 46), n, (85 - inset) * thin), add(add(E, v, -60), n, 85 * thin), OUT)
       const topIn = pts('C', add(add(E, v, -51), n, -74 * thin), add(add(S, v, 57), n, -92 * thin), B)
       const cap = pts(
         'C',
@@ -458,9 +470,23 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
       let upper = pts(topOut, cap, topIn),
         lower = pts(fore, back),
         fill = lin(ax, ay, wx, wy, '#c4a08b', '#bd9987', '#cfab95', '#b18c79')
+      const shoulder = pts('Q', add(S, v, -88), A)
       l(upper, ink, 20)
+      if (pose.ruff) {
+        save()
+        c.globalAlpha *= pose.ruff
+        l(pts('M', B, shoulder), ink, 17)
+        restore()
+      }
       l(lower, ink, 20)
-      draw(pts(upper, 'Q', add(S, v, -88), A), fill)
+      draw(pts(upper, shoulder), fill)
+      if (chestEdge) {
+        // Keep the inner contour intact as the far shoulder passes the chest.
+        save()
+        clip(pts(upper, shoulder))
+        l(chestEdge, ink, 18)
+        restore()
+      }
       draw(lower, fill)
       draw(
         pts(
@@ -673,8 +699,8 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
   c.save()
   c.lineJoin = c.lineCap = 'round'
 
-  const z = size / 1664
-  tr(size / 2 - 500 * z, 64 * z, 0, z, z)
+  const z = size / modelSize
+  tr(size / 2 - 500 * z + offsetX, 64 * z, 0, z, z)
   // Fold the haunches around the same ground contact. The rounded back grows
   // from behind the chest while the head follows a single arc all the way down.
   shade(501 + 4 * curl, 1465 + 11 * curl, 398 + 346 * curl, 49 + 15 * curl, 0.29 - 0.15 * air + 0.02 * curl)
@@ -682,11 +708,40 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     tr(0, -65 * air)
     rotate(501, 150, sw, 1 - 0.048 * air, 1 - 0.06 * air)
   }
+  // In three-quarter view the far arm passes behind the belly. Bring it
+  // back to the front as the shoulders turn towards the viewer.
+  const depth = cl((abs(bodyTurn) - 0.12) / 0.82)
+  if (depth > 0) {
+    save()
+    const far = Math.sign(bodyTurn)
+    tr(500, 0, 0, far)
+    limb(far, 1)
+    limb(far, 2)
+    restore()
+  }
+  function frontArms(pass: 1 | 2) {
+    sym(d => {
+      let chestEdge: string | undefined
+      if (depth && d * bodyTurn > 0) {
+        if (depth === 1) return
+        // Sweep the chest edge across the arm as it goes out of view.
+        const edge = 292 * depth - 18
+        chestEdge = pts('M', edge - 76, 360, 'Q', edge + 24, 560, edge - 26, 1040)
+        clip(chestEdge + 'H760V360Z')
+      }
+      limb(d, pass, chestEdge)
+    })
+  }
   if (curl < 1) {
     save()
     rotate(500, 1440, 0, 1 + 0.4 * curl, 1 - 0.42 * curl)
+    const rise = (pose.leftFoot.lift + pose.rightFoot.lift) * 0.24
     if (air < 1) {
       save()
+      // The tail trails the turn, crossing behind the haunches.
+      const side = 1 - 2 * max(0, bodyTurn)
+      tr(0, -rise - 64 * (1 - abs(side)))
+      rotate(500, 1358, 0, side)
       rotate(675, 1340, 0, 1 - air, 1 - air)
       tail(wig)
       restore()
@@ -701,6 +756,7 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     rotate(500, 1410, 0, 1 - curl, 1 - curl)
     feet(air, sw * 0.08)
     restore()
+    tr(0, -rise)
     rotate(500, 1410, hip / 8.2)
     rump()
     restore()
@@ -713,25 +769,34 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     sleepingBack()
     restore()
   }
-  const arms = (d: number) => d > 0 ? pose.right : pose.left
   const tuck = cl((curl - 0.46) / 0.20)
   function crouch() {
     tr(-186 * curl, 0)
     rotate(500, 1410, -11 * curl, 1 - 0.32 * curl, 1 - 0.74 * curl)
+  }
+  function shoulders() {
+    tr(hip + 9 * bodyTurn, 0)
+    rotate(500, 953, lean + 2 * bodyTurn, 1 - 0.035 * abs(bodyTurn), 1 - dip / 500)
   }
   if (curl < 0.92) {
     save()
     crouch()
     c.globalAlpha *= cl((0.92 - curl) / 0.2)
     save()
-    tr(hip, 0)
-    rotate(500, 953, lean, 1, 1 - dip / 500)
+    shoulders()
     torso()
-    bib(0)
+    bib()
     restore()
-    if (tuck < 1) {
+    if (tuck < 1 && pose.grooming < 1) {
       c.globalAlpha *= 1 - tuck
-      sym(d => limb(arms(d), 1))
+      frontArms(1)
+      if (pose.ruff) {
+        save()
+        shoulders()
+        c.globalAlpha *= pose.ruff
+        collar(true)
+        restore()
+      }
     }
     restore()
   }
@@ -744,8 +809,15 @@ export function paintBandit(c: CanvasRenderingContext2D, pose: Pose, size: numbe
     save()
     crouch()
     c.globalAlpha *= 1 - tuck
+    // While washing, bring the wrists across the whiskers with the paws.
+    if (pose.grooming > 0) {
+      save()
+      c.globalAlpha *= pose.grooming
+      sym(d => limb(d, 1))
+      restore()
+    }
     if (noodle.amount > 0) snack(noodle)
-    sym(d => limb(arms(d), 2))
+    frontArms(2)
     restore()
   }
   if (secondHeart > 0) heart(820 + 32 * heartTime, 152 - 118 * heartTime, secondHeart)

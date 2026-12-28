@@ -1,22 +1,16 @@
 import { useEffect, useState } from 'react'
-import { album, clipMs, motions, type PreviewChoice } from '../../shared/motions.mts'
-import { demoLineMs, dialogue } from '../../shared/speech.mts'
+import { album, motions, type PreviewChoice } from '../../shared/motions.mts'
 import type { ChatBridge } from '../../shared/chat.mts'
 import { Bandit } from './Bandit'
 import './album.css'
 
 export function MotionAlbum({ chat }: { chat: ChatBridge }) {
   const [playing, setPlaying] = useState<{ motion: PreviewChoice }>()
-  useEffect(() => {
-    if (!playing) return
-    const ms = playing.motion === 'dialogue' ? demoLineMs * dialogue.length : clipMs(playing.motion)
-    const timer = window.setTimeout(() => setPlaying(undefined), ms)
-    return () => window.clearTimeout(timer)
-  }, [playing])
-  function play(motion: PreviewChoice) {
+  // The pet can end a preview early when it is hidden, dragged or patted.
+  useEffect(() => chat.onPreviewChanged(motion => {
     setPlaying(motion === 'idle' ? undefined : { motion })
-    chat.preview(motion)
-  }
+  }), [chat])
+  const play = chat.preview
   return <section className="album" aria-label="动作预览">
     <div className="album-bar">
       <span role="status">{playing ? '正在演示 · ' + (playing.motion === 'dialogue' ? '小秘密' : motions[playing.motion].label) : '点动作，演给你看'}</span>

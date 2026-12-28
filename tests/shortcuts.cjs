@@ -20,24 +20,29 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
       return true
     }, 'Missing screenshot ' + key)
   }
+  // A button can destroy its own renderer before executeJavaScript returns.
+  // Query its position first, then send the click from the main process.
+  async function clickButton(contents, selector) {
+    const center = await contents.executeJavaScript(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)})
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}
+    })()`)
+    assert.ok(center, 'Button disappeared before click: ' + selector)
+    contents.sendInputEvent({type:'mouseMove', ...center})
+    await delay(70)
+    for (const type of ['mouseDown','mouseUp']) {
+      contents.sendInputEvent({type, ...center, button:'left', clickCount:1})
+    }
+  }
   async function choose(key) {
     if (!await count()) {
       await run("document.querySelector('.pet').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))")
     }
     await until(async () => await count() === 7, 'Missing shortcuts for ' + key)
     await delay(460)
-    const center = await run(`(() => {
-      const el = document.querySelector('[data-tool="${key}"]')
-      if (!el) return null
-      const r = el.getBoundingClientRect()
-      return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}
-    })()`)
-    assert.ok(center, 'Shortcut disappeared before click: ' + key)
-    page.sendInputEvent({type:'mouseMove', ...center})
-    await delay(70)
-    for (const type of ['mouseDown','mouseUp']) {
-      page.sendInputEvent({type, ...center, button:'left', clickCount:1})
-    }
+    await clickButton(page, `[data-tool="${key}"]`)
     await until(opened, 'Expected a window for ' + key)
     await until(async () => !await count(), 'Shortcuts should collapse after selection')
     const popup = opened()
@@ -122,7 +127,7 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
       await invoke("document.querySelectorAll('.sheet-options button')[1].click()")
       await until(() => invoke("document.querySelectorAll('.sheet-options button')[1].getAttribute('aria-pressed') === 'true'"), 'Selection did not change')
     }
-    await invoke("document.querySelector('.commit').click()")
+    await clickButton(opened().webContents, '.commit')
     await closed()
     await motion(win, {feed:'snack', dance:'dance', sleep:'sleep', wake:'greet'}[key])
     await sound(win, {feed:'snack', dance:'dance', sleep:'sleep', wake:'wake'}[key], key === 'feed' || key === 'dance')
@@ -145,7 +150,7 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
   assert.equal(await controls("document.querySelector('#action-volume').value"), '0')
   await controls("document.querySelector('[aria-label=静音]').click()")
   await volume(0.35)
-  await controls("document.querySelector('.tool-grid button').click()")
+  await clickButton(opened().webContents, '.tool-grid button')
   await closed()
   await until(() => !win.isVisible(), 'Settings should hide the pet')
   clickTray('设置')
@@ -154,7 +159,7 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
   await until(() => settings.executeJavaScript("!!document.querySelector('.sheet-settings #action-volume')"), 'Missing desktop settings')
   assert.ok(!win.isVisible(), 'Opening settings should leave the pet hidden')
   assert.equal(await settings.executeJavaScript("document.querySelector('.tool-grid button').innerText"), '显示小迪')
-  await settings.executeJavaScript("document.querySelector('.tool-grid button').click()")
+  await clickButton(settings, '.tool-grid button')
   await closed()
   await until(() => win.isVisible(), 'Settings should show the pet again')
   clickTray('隐藏小迪')
@@ -170,7 +175,7 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
     await until(() => dialog.executeJavaScript("!!document.querySelector('.exit-check')"), 'Missing exit confirmation')
     assert.ok(!win.isVisible() && !quitting)
     const button = confirm ? '.commit' : 'button:first-child'
-    await dialog.executeJavaScript(`document.querySelector('.exit-check ${button}').click()`)
+    await clickButton(dialog, '.exit-check ' + button)
     await closed()
     if (confirm) await until(() => quitting, 'Confirmation should quit the app')
     else assert.ok(!quitting && !win.isVisible(), 'Cancel should leave the pet hidden')

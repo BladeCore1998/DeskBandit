@@ -53,6 +53,7 @@ export interface ChatBridge {
   initialPage: PanelPage
   onPage(listener: (page: PanelPage) => void): () => void
   preview(motion: PreviewChoice): void
+  onPreviewChanged(handler: (motion: PreviewChoice) => void): () => void
   setConfirming(waiting: boolean): void
   read(): Promise<ChatView>
   save(input: SettingsInput): Promise<ChatView>

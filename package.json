@@ -1,7 +1,7 @@
 {
   "name": "deskbandit",
   "productName": "DeskBandit",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "license": "MIT",
   "description": "Meet Bandit (小迪), a playful little raccoon on your desktop.",
   "private": true,

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initialState, reactTo, duration, presentation, actionDuration } from '../src/renderer/src/behavior.mts'
 import { clipMs, frameMs, isPreview, motions, phaseAt } from '../src/shared/motions.mts'
-import { besidePet, defaultPosition, keepOnScreen, size } from '../src/main/position.mts'
+import { besidePet, defaultPosition, keepOnScreen, size, walkDistance } from '../src/main/position.mts'
 import { isSheet, isPage, sheets } from '../src/shared/shortcuts.mts'
 
 test('shortcut choices preserve the 0.8x tempo and use minutes only for naps', () => {
@@ -96,4 +96,19 @@ test('snap to the visible work area on a monitor left of primary', () => {
   assert.deepEqual(keepOnScreen({ x: -2300, y: 980 }, area), { x: -1920, y: 990 - size.height })
   assert.deepEqual(keepOnScreen({ x: -910, y: 60 }, area), { x: -910, y: 60 })
   assert.deepEqual(keepOnScreen({ x: -62, y: 980, width: 300, height: 306 }, area), { x: -300, y: 684 })
+})
+
+test('walk towards clear space, respecting the monitor edge and nearby album', () => {
+  const area = { x: -1920, y: -50, width: 1920, height: 1040 }
+  const right = { ...defaultPosition(area), ...size }
+  const left = { ...right, x: area.x }
+  const panel = besidePet(right, area, 400, 560)
+  assert.equal(walkDistance(right, area), -140)
+  assert.equal(walkDistance(left, area), 140)
+  assert.equal(walkDistance(right, area, panel), -72)
+  assert.equal(walkDistance(left, { ...area, width: size.width + 15 }), 15)
+  for (const pet of [left, right]) {
+    const end = { x: pet.x + walkDistance(pet, area), y: pet.y }
+    assert.deepEqual(keepOnScreen(end, area), end)
+  }
 })

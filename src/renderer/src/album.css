@@ -34,8 +34,8 @@
 .album-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0,1fr));
-  grid-template-rows: repeat(4, minmax(99px,1fr));
-  gap: 9px;
+  grid-auto-rows: minmax(80px,1fr);
+  gap: 7px 9px;
   height: 100%;
 }
 .album-grid .motion-card {
@@ -43,7 +43,7 @@
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: 2px 0 5px;
+  padding: 2px 0 3px;
   border-radius: 15px;
   border: 1px solid #e8d5bc;
   background: #fffefa;
@@ -52,7 +52,11 @@
   font-size: 13px;
   line-height: 19px;
 }
-.motion-card .bandit { width: min(94%, clamp(72px, calc((100vh - 264px) / 4), 112px)); pointer-events: none; }
+.motion-card .bandit {
+  width: min(94%, clamp(60px, calc((100vh - 252px) / 5), 112px));
+  margin: -3px 0;
+  pointer-events: none;
+}
 .album-grid .motion-card:hover { background: #fff2de; border-color: #d9a878; }
 .album-grid .motion-card[aria-pressed=true] {
   border-color: #c26632;

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Motion } from '../../shared/motions.mts'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { isIdleMotion, type Motion } from '../../shared/motions.mts'
 import { initialState, type PetState } from './behavior.mts'
 
 const volumeKey = 'deskbandit.actionVolume'
@@ -48,8 +48,7 @@ interface Playback {
 }
 
 // Only the desktop pet owns a player. The album and popup canvases are silent.
-export function MotionAudio({ pose, state, preview, speech, count }: Playback) {
-  const player = useRef<HTMLAudioElement>(null)
+export function MotionAudio({ pose, state, preview, speech, count, player }: Playback & { player: RefObject<HTMLAudioElement | null> }) {
   const previous = useRef<Playback | undefined>(undefined)
 
   useEffect(() => {
@@ -68,7 +67,7 @@ export function MotionAudio({ pose, state, preview, speech, count }: Playback) {
       window.removeEventListener('storage', adjust)
       document.removeEventListener('visibilitychange', stopWhenHidden)
     }
-  }, [])
+  }, [player])
 
   useEffect(() => {
     const last = previous.current
@@ -77,7 +76,7 @@ export function MotionAudio({ pose, state, preview, speech, count }: Playback) {
     if (pose === last?.pose && preview === last.preview && speech === last.speech && (speech || pose !== state.pose)) return
     const audio = player.current!
     audio.pause()
-    if (pose === 'idle' || document.hidden) return
+    if (pose === 'idle' || (!preview && isIdleMotion(pose)) || document.hidden) return
     // Releasing a drag or stopping a preview only restores the underlying picture.
     if (!preview && !speech && pose !== 'drag' && last?.state === state &&
         (last.preview || last.pose === 'drag' || pose === 'greet')) return
@@ -93,7 +92,7 @@ export function MotionAudio({ pose, state, preview, speech, count }: Playback) {
     void audio.play().catch(() => {
       // A rapid new action may interrupt play() before the first sample is ready.
     })
-  }, [pose, state, preview, speech, count])
+  }, [pose, state, preview, speech, count, player])
 
   return <audio ref={player}/>
 }

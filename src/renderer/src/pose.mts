@@ -1,10 +1,15 @@
-import { clipMs, frameMs, motions, phaseAt, type Motion } from '../../shared/motions.mts'
+import { clipMs, frameMs, motions, phaseAt, walk, walkAt, type Motion } from '../../shared/motions.mts'
+
+export const modelSize = 1664
+export const petWidth = 244
 
 const neutralFace = {
-  tilt: 0, dx: 0, dy: 0, brow: 0, ears: 0, earFlip: 0, blink: 0, happy: 0,
+  tilt: 0, turn: 0, dx: 0, dy: 0, brow: 0, ears: 0, earFlip: 0, blink: 0, happy: 0,
   lookX: 0, lookY: 0, smile: 1, mouth: 0, cheek: 0, smug: 0, crumb: 0, chin: 0, worry: 0, sparkle: 0
 }
 type Expression = typeof neutralFace
+const planted = () => ({ x: 0, lift: 0, pitch: 0 })
+type Foot = ReturnType<typeof planted>
 // Shoulder, elbow, wrist, paw rotation in degrees, finger spread, grip and scale.
 type Arm = [number, number, number, number, number, number, number, number, number, number]
 function jointValues([x, y, ex, ey, wx, wy, angle, spread = 0, grip = 0, scale = 1]: number[]): Arm {
@@ -19,7 +24,7 @@ function ease(x: number) {
 }
 
 // All channels are absolute, so we can resume from any partially completed gesture.
-export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * clipMs(mode)) {
+export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * clipMs(mode), distance = -walk.distance) {
   const { sin, cos, max } = Math, τ = Math.PI * 2, a = τ * t, s = sin(a), b = 1 - cos(a)
   const step = (x: number, y: number, v = t) => ease((v - x) / (y - x)),
     beat = (i: number, j: number, k: number, l: number, v = t) => step(i, j, v) * step(l, k, v)
@@ -33,6 +38,11 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
   const rest = (d: number) => [179, 576 - 5 * b, 248, 729 - 4 * b, 195, 866 + d * 7 - 6 * b, 18 + 3 * s]
   let hip = 0,
     arms = rest,
+    leftFoot = planted(),
+    rightFoot = planted(),
+    bodyTurn = 0,
+    ruff = 0,
+    grooming = 0,
     wig = -3 * b,
     lean = 0,
     dip = -4 * b,
@@ -104,6 +114,147 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
       const breath = 1 - cos(a - 0.24)
       return [179 + d * hip, 576 - 5 * b, 248 + d * hip + 5 * paw, 729 - 4 * breath - 9 * paw,
         195 + d * hip - 12 * paw, 866 + d * 7 - 5 * breath - 21 * paw, 18 + 1.8 * s + 6 * paw, 0, 0.23 * paw]
+    }
+  }
+
+  if (mode === 'walk') {
+    const frame = t * motions.walk.frames
+    const { returning, step: index, phase, airborne, swing, center } = walkAt(frame)
+    const first = Math.sign(distance) || -1
+    const direction = returning ? -first : first
+    const side = index % 2 ? -direction : direction
+    const stride = Math.abs(distance) * modelSize / (petWidth * (walk.steps - 1))
+    const pace = Math.sqrt(cl(Math.abs(distance) / walk.distance))
+    const lift = sin(Math.PI * airborne) ** 2
+    // Narrow the stance on the first two landings and reopen it on the last
+    // two. Each foot holds its own ground position until it lifts again.
+    const footprint = (at: number, foot: number) => {
+      const inset = ease(Math.min(at, walk.steps - 1 - at)) * 0.22
+      return (direction * (at - center) - foot * inset) * stride
+    }
+    const moving = {
+      x: footprint(swing, side),
+      lift: 54 * pace * lift,
+      pitch: direction * 16 * pace * sin(τ * airborne) * lift
+    }
+    const support = { ...planted(), x: footprint(index, -side) }
+    leftFoot = side < 0 ? moving : support
+    rightFoot = side > 0 ? moving : support
+
+    const mid = motions.walk.frames / 2
+    // Look first, then pivot the shoulders while both feet are down.
+    const face = (lead: number) => first * (beat(4, walk.lead, mid - 7, mid + 5, frame + lead) -
+      beat(mid - 7, mid + 5, motions.walk.frames - walk.lead - 2, motions.walk.frames - 3, frame + lead))
+    const turn = face(0)
+    bodyTurn = face(-2)
+    // Keep the ruff over the shoulders through the front-facing pivot.
+    ruff = beat(0, walk.lead, motions.walk.frames - walk.lead, motions.walk.frames - 1, frame)
+    const travel = index + phase
+    const weight = -side * sin(Math.PI * phase) * pace
+    const momentum = pace * beat(0, 0.65, walk.steps - 0.65, walk.steps, travel)
+    // Ease the first and last half-strides to neutral. The wrists and tail
+    // trail the shoulders, and the head absorbs most of the vertical bounce.
+    const swingAt = (lag: number) => {
+      const u = travel - lag * momentum
+      if (u < 1) return -ease(u)
+      if (u > walk.steps - 1) return -ease(walk.steps - u)
+      return cos(Math.PI * u)
+    }
+    const rise = (lag: number) => momentum * sin(Math.PI * (phase - lag)) ** 2
+    hip = 12 * weight
+    lean = 2.3 * bodyTurn - 0.55 * weight
+    dip = 6 * momentum - 21 * rise(0.06)
+    wig = -8 * Math.abs(bodyTurn) + 8 * momentum * swingAt(0.22) - 3 * rise(0.17)
+    st.turn = turn
+    st.dx = 40 * turn + 6 * weight
+    st.dy = 4 * momentum - 14 * rise(0.11) - 4 * b
+    st.tilt = 2.4 * turn - 0.85 * weight
+    st.lookX = 10 * face(4)
+    st.lookY = -3 * Math.abs(turn)
+    st.ears = 3 * rise(0.19) - 3 * Math.abs(turn)
+    st.earFlip = -11 * beat(mid - 5, mid - 2, mid, mid + 5, frame)
+    st.blink = max(beat(0.22, 0.232, 0.24, 0.26), beat(0.46, 0.475, 0.48, 0.5), beat(0.83, 0.842, 0.85, 0.87))
+    st.brow = 8 * beat(0.45, 0.49, 0.53, 0.58)
+    // Arm coordinates are already mirrored. A shared local swing gives
+    // opposite screen-space arcs, each countering the foot on its own side.
+    const elbow = pace * swingAt(0.035)
+    const wrist = pace * swingAt(0.095)
+    arms = d => {
+      const far = d * Math.sign(bodyTurn)
+      const forward = far * wrist
+      return mix(rest(d), [189 + 32 * far + d * hip, 574 + dip - 5 * far,
+        232 + 44 * far + 37 * elbow + d * hip, 726 + dip - 11 * far * elbow,
+        208 + 68 * far + 88 * wrist + d * hip, 853 + dip - 38 * forward - 30 * wrist ** 2,
+        12 - 29 * pace * swingAt(0.14), 0, 0.17 + 0.1 * forward, 1 - 0.055 * far],
+        Math.abs(bodyTurn))
+    }
+  }
+
+  if (mode === 'stretch') {
+    // Curl in, fan the palms out and up, hold the stretch, then exhale.
+    const tuck = beat(0.01, 0.145, 0.17, 0.32)
+    const extension = beat(0.15, 0.39, 0.61, 0.84)
+    const arc = sin(τ * (t - 0.26) * 1.7) * extension
+    const sigh = beat(0.65, 0.81, 0.84, 0.99)
+    hip = -13 * arc
+    lean = 4.6 * arc
+    dip = 28 * tuck - 39 * extension + 17 * sigh
+    wig = 6 * tuck - 24 * extension + 8 * arc + 5 * sigh
+    st.dy = 37 * tuck - 45 * extension + 21 * sigh
+    st.dx = 37 * arc
+    st.tilt = 8 * arc - 6 * sigh
+    st.chin = -11 * extension + 6 * tuck
+    st.lookY = -10 * extension + 5 * tuck
+    st.ears = 12 * tuck - 7 * extension + 15 * sigh
+    st.earFlip = -10 * beat(0.79, 0.83, 0.85, 0.93)
+    st.blink = max(0.55 * tuck, beat(0.23, 0.32, 0.69, 0.82))
+    st.happy = extension
+    st.mouth = 0.82 * beat(0.21, 0.36, 0.51, 0.68) + 0.22 * sigh
+    st.cheek = 0.56 * extension
+    arms = d => {
+      const u = t + 0.018 * d
+      const open = beat(0.13, 0.27, 0.75, 0.92, u)
+      const up = beat(0.245, 0.42, 0.60, 0.78, u)
+      const fold = mix(rest(d), [166, 589, 237, 748, 97, 690, 124, 0, 0.6], beat(0.01, 0.13, 0.28, 0.5, u))
+      const wide = reach(jointValues(fold), jointValues([181, 546, 375, 565, 537, 521, -99, 0.55]), open)
+      return reach(wide, [174 + 28 * d * arc, 449, 325 + 32 * d * arc, 301, 388 + 36 * d * arc,
+        139 + 26 * d * arc, -162 + 8 * d * arc, 1, 0, 1.03], up)
+    }
+  }
+
+  if (mode === 'wash') {
+    // Warm the paws, wipe one cheek twice, swap sides, then sniff.
+    const rub = beat(0.01, 0.15, 0.22, 0.34)
+    const clean = beat(0.18, 0.32, 0.71, 0.88)
+    grooming = beat(0.16, 0.23, 0.79, 0.87)
+    const wipe = (at: number) => beat(at, at + 0.067, at + 0.08, at + 0.156) +
+      0.86 * beat(at + 0.141, at + 0.2, at + 0.21, at + 0.28)
+    const left = wipe(0.211), right = wipe(0.49)
+    const press = left + right
+    const turn = beat(0.18, 0.3, 0.416, 0.57) - beat(0.416, 0.57, 0.695, 0.865)
+    const sniff = beat(0.805, 0.866, 0.879, 0.96)
+    st.tilt = -10 * turn + 3 * (left - right)
+    st.dx = -26 * turn
+    st.dy = 34 * rub + 24 * clean - 21 * press - 22 * sniff
+    st.chin = -6 * sniff
+    st.ears = 6 * clean + 7 * press
+    st.earFlip = -13 * sniff
+    st.lookY = 10 * rub - 4 * sniff
+    st.blink = max(beat(0.228, 0.28, 0.44, 0.51), beat(0.52, 0.566, 0.72, 0.796))
+    st.happy = clean
+    st.smile = 1 + 0.25 * clean
+    st.cheek = 0.72 * clean
+    st.sparkle = 0.78 * beat(0.76, 0.83, 0.87, 0.96)
+    wig = -11 * clean - 9 * turn + 4 * sin(3 * a)
+    dip = 18 * rub + 12 * clean - 14 * press
+    hip = 11 * turn
+    lean = -3 * turn
+    arms = d => {
+      const scrub = d < 0 ? left : right
+      const ready = mix(rest(d), [176, 567, 242, 738, 48, 623 + d * 27 * sin(9 * a), 167, 0, 0.2], rub)
+      const cheek = [169, 553, 262 + 26 * scrub, 638 - 87 * scrub,
+        95 + 90 * scrub + d * st.dx, 514 - 163 * scrub, 144 + 13 * scrub, 0, 0.24]
+      return mix(ready, cheek, clean)
     }
   }
 
@@ -475,8 +626,8 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
     Object.assign(st, { tilt: -2 * lag, dy: 0, blink: 1, smile: 0.72, ears: 10, earFlip: -13 * flick })
   }
   return {
-    mode, st, left: jointValues(arms(-1)), right: jointValues(arms(1)), hip, wig, lean, dip, sw, air,
-    noodle, secondHeart, heartTime: t, curl: mode === 'sleep' ? 1 : 0,
+    mode, st, left: jointValues(arms(-1)), right: jointValues(arms(1)), leftFoot, rightFoot, hip, wig, lean, dip, sw, air,
+    noodle, grooming, bodyTurn, ruff, secondHeart, heartTime: t, curl: mode === 'sleep' ? 1 : 0,
     breath: b * 0.5, lag: (1 - cos(a - 0.38)) * 0.5
   }
 }
@@ -521,6 +672,7 @@ export function blendPose(from: Pose, to: Pose, progress: number): Pose {
   const body = ease(progress)
   const paws = ease((progress - 0.06) / 0.94)
   const mix = (a: number, b: number) => lerp(a, b, body)
+  const foot = (a: Foot, b: Foot) => ({ x: mix(a.x, b.x), lift: mix(a.lift, b.lift), pitch: mix(a.pitch, b.pitch) })
   const st = { ...from.st }
   for (const key of Object.keys(st) as (keyof Expression)[]) {
     st[key] = mix(from.st[key], to.st[key])
@@ -534,6 +686,10 @@ export function blendPose(from: Pose, to: Pose, progress: number): Pose {
   return {
     mode: to.mode, st, noodle,
     left: reach(from.left, to.left, paws), right: reach(from.right, to.right, paws),
+    leftFoot: foot(from.leftFoot, to.leftFoot), rightFoot: foot(from.rightFoot, to.rightFoot),
+    grooming: mix(from.grooming, to.grooming),
+    bodyTurn: mix(from.bodyTurn, to.bodyTurn),
+    ruff: mix(from.ruff, to.ruff),
     hip: mix(from.hip, to.hip), wig: lerp(from.wig, to.wig, paws), lean: mix(from.lean, to.lean),
     dip: mix(from.dip, to.dip), sw: mix(from.sw, to.sw), air: mix(from.air, to.air),
     curl: mix(from.curl, to.curl), breath: mix(from.breath, to.breath), lag: mix(from.lag, to.lag),
@@ -542,14 +698,15 @@ export function blendPose(from: Pose, to: Pose, progress: number): Pose {
   }
 }
 
-export function sampleMotion(mode: Motion, elapsedMs: number, from?: Pose, dragLean = 0, speechPulse?: number): Pose {
+export function sampleMotion(mode: Motion, elapsedMs: number, from?: Pose, dragLean = 0, speechPulse?: number,
+  timing?: { distance?: number; idleOffset?: number }): Pose {
   const ms = Math.floor(Math.max(0, elapsedMs) / frameMs) * frameMs
   const duration = from ? transitionMs(from, mode) : 0
   // Aim at the first frame after the transition. Tracking a moving wrist can
   // cross the ±180° seam halfway through a reach and reverse its direction.
   // The clip clock keeps running so dance beats and crunches stay in sync.
-  const at = Math.max(ms, duration)
-  const next = poseAt(mode, phaseAt(mode, at), dragLean, at)
+  const at = Math.max(ms, duration) + (mode === 'idle' ? timing?.idleOffset ?? 0 : 0)
+  const next = poseAt(mode, phaseAt(mode, at), dragLean, at, timing?.distance)
   // A speech pulse follows the text rhythm, including quiet punctuation.
   // Keep authored bites, laughter, yawns and the surprised intake of breath.
   if (speechPulse !== undefined && !['snack', 'giggle', 'doze', 'surprise'].includes(mode)) {

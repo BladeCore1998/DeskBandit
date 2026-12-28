@@ -19,6 +19,9 @@ export type DragPhase = 'start' | 'move' | 'end'
 
 export const channels = {
   drag: 'pet:drag',
+  beginWalk: 'pet:begin-walk',
+  walk: 'pet:walk',
+  sheetOpen: 'pet:sheet-open',
   interactive: 'pet:interactive',
   cursor: 'pet:cursor',
   shortcuts: 'pet:shortcuts',
@@ -26,6 +29,7 @@ export const channels = {
   choose: 'pet:choose',
   chat: 'pet:chat',
   preview: 'pet:preview',
+  previewState: 'pet:preview-state',
   confirming: 'pet:confirming',
   activity: 'pet:activity',
   voice: 'pet:voice',
@@ -36,12 +40,16 @@ export const channels = {
 
 export interface PetBridge {
   drag(phase: DragPhase): void
+  beginWalk(): Promise<number>
+  walk(frame: number | null): void
+  onSheetOpen(handler: (open: boolean) => void): () => void
   setInteractive(value: boolean): void
   onCursor(handler: (point: { x: number; y: number } | null) => void): () => void
   openSheet(kind: Sheet): void
   onShortcuts(handler: () => void): () => void
   openChat(page?: PanelPage): void
   onPreview(handler: (motion: PreviewChoice) => void): () => void
+  previewChanged(motion: PreviewChoice): void
   onConfirming(handler: (waiting: boolean) => void): () => void
   observe(action: PetAction): void
   onActivity(handler: (signal: PetSignal) => void): () => void
