@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initialState, reactTo, duration, presentation, actionDuration } from '../src/renderer/src/behavior.mts'
-import { clipMs, frameMs, isPreview, motions, phaseAt } from '../src/shared/motions.mts'
-import { besidePet, defaultPosition, keepOnScreen, size, walkDistance } from '../src/main/position.mts'
+import { initialState, reactTo, duration, presentation, actionDuration, idleGesture } from '../src/renderer/src/behavior.mts'
+import { clipMs, frameMs, isPreview, motions, phaseAt, travelMotions } from '../src/shared/motions.mts'
+import { besidePet, defaultPosition, edgeAt, keepOnScreen, size, walkRoute } from '../src/main/position.mts'
 import { isSheet, isPage, sheets } from '../src/shared/shortcuts.mts'
 
 test('shortcut choices preserve the 0.8x tempo and use minutes only for naps', () => {
@@ -98,17 +98,72 @@ test('snap to the visible work area on a monitor left of primary', () => {
   assert.deepEqual(keepOnScreen({ x: -62, y: 980, width: 300, height: 306 }, area), { x: -300, y: 684 })
 })
 
-test('walk towards clear space, respecting the monitor edge and nearby album', () => {
+test('disabling wandering preserves the stationary idle gestures', () => {
+  const cycle = enabled => Array.from({length: 6}, (_, index) => idleGesture(index, enabled))
+  assert.deepEqual(cycle(false), ['stretch', 'wash', 'stretch', 'wash', 'stretch', 'wash'])
+  assert.deepEqual(cycle(true), ['diagonal', 'stretch', 'walk', 'wash', 'climb', 'stretch'])
+})
+
+test('all eight directions stay within the current work area and land on all four edges', () => {
+  const area = { x: -1920, y: -50, width: 1920, height: 1040 }
+  const center = { x: -1100, y: 260, ...size }
+  const directions = new Set()
+  const edges = new Set()
+  for (const motion of travelMotions) {
+    for (const chance of [0, 0.26, 0.51, 0.76]) {
+      const { dx, dy } = walkRoute(center, area, motion, undefined, () => chance)
+      assert(dx || dy)
+      directions.add([Math.sign(dx), Math.sign(dy)].join(','))
+      if (motion === 'diagonal') assert.equal(Math.abs(dx), Math.abs(dy))
+      for (const x of [area.x + 80, -size.width - 80]) for (const y of [area.y + 80, 990 - size.height - 80]) {
+        const step = walkRoute({x, y, ...size}, area, motion, undefined, () => chance)
+        const end = { x: x + step.dx, y: y + step.dy }
+        assert.deepEqual(keepOnScreen(end, area), end)
+        const edge = edgeAt({ ...end, ...size }, area)
+        if (edge) edges.add(edge)
+      }
+    }
+  }
+  assert.equal(directions.size, 8)
+  assert.deepEqual(edges, new Set(['clingLeft', 'clingRight', 'hang', 'peek']))
+  assert.equal(edgeAt(center, area), undefined)
+  assert.deepEqual(walkRoute(center, center, 'diagonal'), { dx: 0, dy: 0 })
+})
+
+test('the eight album choices always take their selected ray, even near a wall', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1080 }
+  const pet = { x: 870, y: 360, ...size }
+  const directions = [
+    ['scrambleLeft', -1, -1], ['climbUp', 0, -1], ['scrambleRight', 1, -1],
+    ['walkLeft', -1, 0], ['walkRight', 1, 0],
+    ['skipLeft', -1, 1], ['stepDown', 0, 1], ['skipRight', 1, 1]
+  ]
+  for (const [name, x, y] of directions) {
+    assert(isPreview(name))
+    for (const random of [0, 0.99]) {
+      const route = walkRoute(pet, area, name, undefined, () => random)
+      assert.deepEqual([Math.sign(route.dx), Math.sign(route.dy)], [x, y])
+    }
+  }
+  assert.deepEqual(walkRoute({ ...pet, x: 0 }, area, 'scrambleLeft'), { dx: 0, dy: 0 })
+  assert.deepEqual(walkRoute({ ...pet, y: 24 }, area, 'scrambleRight'), { dx: 24, dy: -24 })
+})
+
+test('avoid the album along horizontal, vertical and diagonal routes', () => {
   const area = { x: -1920, y: -50, width: 1920, height: 1040 }
   const right = { ...defaultPosition(area), ...size }
   const left = { ...right, x: area.x }
   const panel = besidePet(right, area, 400, 560)
-  assert.equal(walkDistance(right, area), -140)
-  assert.equal(walkDistance(left, area), 140)
-  assert.equal(walkDistance(right, area, panel), -72)
-  assert.equal(walkDistance(left, { ...area, width: size.width + 15 }), 15)
-  for (const pet of [left, right]) {
-    const end = { x: pet.x + walkDistance(pet, area), y: pet.y }
-    assert.deepEqual(keepOnScreen(end, area), end)
+  assert.equal(walkRoute(right, area, 'walk').dx, -280)
+  assert.equal(walkRoute(left, area, 'walk').dx, 280)
+  assert.deepEqual(walkRoute(right, area, 'walk', panel), { dx: -72, dy: 0 })
+  // Outstretched paws can reach 99 DIPs from the window centre on slopes.
+  for (const gait of ['diagonal', 'scrambleLeft', 'skipLeft']) {
+    const route = walkRoute(right, area, gait, panel)
+    assert(route.dx < 0 && Math.abs(route.dx) === Math.abs(route.dy))
+    assert(right.x + route.dx + size.width / 2 - 99 > panel.x + panel.width)
   }
+  const above = { ...panel, x: right.x, y: right.y - panel.height - 30 }
+  assert.deepEqual(walkRoute(right, area, 'climb', above), { dx: 0, dy: -90 })
+  assert.equal(walkRoute(left, { ...area, width: size.width + 15 }, 'walk').dx, 15)
 })

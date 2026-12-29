@@ -133,6 +133,10 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
     await sound(win, {feed:'snack', dance:'dance', sleep:'sleep', wake:'wake'}[key], key === 'feed' || key === 'dance')
   }
   const controls = await choose('settings')
+  const wander = "document.querySelector('input[aria-label=闲逛]')"
+  assert.equal(await controls(wander + '.checked'), true)
+  await controls(wander + '.click()')
+  await until(() => run("localStorage.getItem('deskbandit.wander') === 'false'"), 'Wandering was not disabled')
   const volume = level => until(() => run(`document.querySelector('audio').volume === ${level}`), 'Expected volume ' + level)
   await volume(0.6)
   await controls(`{
@@ -158,6 +162,9 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
   const settings = opened().webContents
   await until(() => settings.executeJavaScript("!!document.querySelector('.sheet-settings #action-volume')"), 'Missing desktop settings')
   assert.ok(!win.isVisible(), 'Opening settings should leave the pet hidden')
+  assert.equal(await settings.executeJavaScript(wander + '.checked'), false, 'Wandering preference should survive reopening')
+  await settings.executeJavaScript(wander + '.click()')
+  await until(() => run("localStorage.getItem('deskbandit.wander') === 'true'"), 'Wandering was not restored')
   assert.equal(await settings.executeJavaScript("document.querySelector('.tool-grid button').innerText"), '显示小迪')
   await clickButton(settings, '.tool-grid button')
   await closed()

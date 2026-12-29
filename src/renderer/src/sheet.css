@@ -89,6 +89,17 @@
 .action-volume button { width: 29px; height: 29px; padding: 0; border-radius: 50%; }
 .action-volume input { flex: 1; min-width: 0; margin: 0; cursor: pointer; accent-color: #986044; }
 .action-volume output { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+.wander {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 0 0 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wander input { width: 17px; height: 17px; margin: 0 6px 0 0; accent-color: #986044; cursor: pointer; }
+.wander span { font-size: 12px; font-weight: 400; color: #755748; }
 .exit-check { margin: auto 0; text-align: center; }
 .exit-check p { margin: 10px 0 24px; }
 .exit-check .commit { margin: 0; }

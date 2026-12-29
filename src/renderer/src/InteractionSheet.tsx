@@ -4,6 +4,7 @@ import { desktopLabels, sheets, type SheetBridge } from '../../shared/shortcuts.
 import { Bandit } from './Bandit'
 import { Charm } from './Charm'
 import { VolumeControl } from './MotionAudio'
+import { wanderEnabled, wanderKey } from './behavior.mts'
 import './sheet.css'
 
 const cards = {
@@ -19,6 +20,7 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
   const { kind, choose } = bridge
   const [choice, setChoice] = useState(0)
   const [leaving, setLeaving] = useState(bridge.confirmExit)
+  const [wander, setWander] = useState(wanderEnabled)
   const { options } = sheets[kind]
   const title = leaving ? desktopLabels.exit : sheets[kind].title
   const card = kind === 'settings' ? undefined : cards[kind]
@@ -58,6 +60,15 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
       </div>
     </div> : <>
       <VolumeControl/>
+      <label className="wander">
+        <input type="checkbox" checked={wander} aria-label="闲逛" onChange={event => {
+          const enabled = event.currentTarget.checked
+          localStorage.setItem(wanderKey, String(enabled))
+          setWander(enabled)
+        }}/>
+        闲逛
+        <span>空闲时四处走走，偶尔在边上探头</span>
+      </label>
       <div className="tool-grid">
         {options.map((label, i) => <button key={label} onClick={() => i === 3 ? setLeaving(true) : choose(i)}>
           <Charm name={i === 0 && bridge.petHidden ? 'show' : tools[i]}/>

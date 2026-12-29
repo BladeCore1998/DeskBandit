@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { album, idleMotions, motions, frameMs, clipMs, walk, walkAt } from '../src/shared/motions.mts'
+import { album, idleMotions, motions, frameMs, clipMs, walk, walkAt, travelMotions } from '../src/shared/motions.mts'
 import { blendPose, modelSize, petWidth, posterPose, sampleMotion, transitionMs } from '../src/renderer/src/pose.mts'
 
 test('idle clips have separate posters and gestures and settle back on both feet', () => {
-  assert.deepEqual(idleMotions, ['walk', 'stretch', 'wash'])
+  assert.equal(new Set(idleMotions).size, idleMotions.length)
   for (const motion of idleMotions) {
     assert(album.includes(motion))
     const end = sampleMotion(motion, clipMs(motion) - frameMs)
@@ -21,17 +21,48 @@ test('idle clips have separate posters and gestures and settle back on both feet
   assert(sampleMotion('wash', 76 * frameMs).st.sparkle > 0.5)
 })
 
+test('edge rests brace their paws, swing or breathe, then release', () => {
+  for (const [motion, side] of [['clingLeft', -1], ['clingRight', 1], ['hang', 0]]) {
+    const a = posterPose(motion)
+    const b = sampleMotion(motion, 4000)
+    assert.equal(a.air, side ? 0 : 1)
+    assert.equal(a.cling, side)
+    assert.notEqual(a.wig, b.wig)
+    if (side) {
+      assert(a.st.tilt * side > 20)
+      assert(b.st.dy > a.st.dy + 100, 'The head should dip behind the paws before peeking out again')
+      assert(b.left[8] > a.left[8] && b.right[8] > a.right[8], 'Both paws tighten their grip')
+    } else {
+      assert.equal(a.hang, 1)
+      assert.notEqual(a.leftFoot.lift, a.rightFoot.lift)
+      assert.notEqual(a.tailTip, b.tailTip)
+    }
+    for (const arm of ['left', 'right']) {
+      for (const joint of [4, 5, 6]) assert(Math.abs(a[arm][joint] - b[arm][joint]) < 1e-6)
+      assert(a[arm][8] > 0.6)
+    }
+    const released = sampleMotion(motion, clipMs(motion) - frameMs)
+    assert.equal(released.air + Math.abs(released.cling) + released.hang, 0)
+  }
+  const peek = posterPose('peek')
+  assert.equal(peek.peek, 1)
+  assert.equal(peek.st.blink, 0)
+  assert(sampleMotion('peek', 1240).st.dy > peek.st.dy + 200)
+  assert.equal(sampleMotion('peek', clipMs('peek') - frameMs).peek, 0)
+})
+
 test('idle preview sounds last one clip and each landing has a footstep', () => {
-  for (const name of idleMotions) {
+  for (const motion of [...travelMotions, 'stretch', 'wash']) {
+    const name = travelMotions.includes(motion) ? 'walk' : motion
     const wav = readFileSync(new URL('../src/renderer/public/sounds/' + name + '.wav', import.meta.url))
     const data = wav.indexOf('data')
     const bytesPerMs = wav.readUInt32LE(28) / 1000
     assert(data > 0)
-    assert.equal(wav.readUInt32LE(data + 4), clipMs(name) * bytesPerMs)
+    assert.equal(wav.readUInt32LE(data + 4), clipMs(motion) * bytesPerMs)
     if (name !== 'walk') continue
     assert.equal(wav.readUInt16LE(20), 1) // PCM
     assert.equal(wav.readUInt16LE(34), 16)
-    for (const start of [walk.lead, motions.walk.frames / 2 + walk.turn / 2]) {
+    for (const start of [walk.lead, motions.walk.frames / 2 + walk.pause / 2]) {
       for (let step = 1; step <= walk.steps; step++) {
         const contact = (start + step * walk.stepFrames) * frameMs
         const offset = data + 8 + contact * bytesPerMs
@@ -45,40 +76,112 @@ test('idle preview sounds last one clip and each landing has a footstep', () => 
   }
 })
 
-test('a walk plants alternating feet in desktop coordinates and reverses without drift', () => {
-  for (const distance of [-walk.distance, 72]) {
+test('all gaits plant alternating feet in desktop coordinates and finish at the destination', () => {
+  for (const [dx, dy] of [[-walk.distance, 0], [72, 0], [0, -168], [0, 72], [-168, 168], [135, -135]]) {
+    const mode = !dy ? 'walk' : !dx ? 'climb' : 'diagonal'
     let previous
     let contacts = 0
     for (let frame = 0; frame < motions.walk.frames; frame++) {
-      const { offset, returning } = walkAt(frame)
-      const pose = sampleMotion('walk', frame * frameMs, undefined, 0, undefined, { distance })
+      const { offset, step, airborne } = walkAt(frame)
+      const pose = sampleMotion(mode, frame * frameMs, undefined, 0, undefined, { travel: { dx, dy } })
       const feet = [pose.leftFoot, pose.rightFoot]
-      const x = Math.round(distance * offset)
+      const x = Math.round(dx * offset), y = Math.round(dy * offset)
+      const raised = airborne > 0 && airborne < 1 ? (step + (dx < 0 ? 0 : 1)) % 2 : -1
       assert(offset >= 0 && offset <= 1)
-      assert(feet.some(f => f.lift < 0.001))
       if (previous) {
-        assert(returning ? offset <= previous.offset : offset >= previous.offset)
+        assert(offset >= previous.offset)
         feet.forEach((foot, i) => {
-          if (foot.lift > 0.001) return
+          if (raised === i) return
           const last = previous.feet[i]
-          if (last.lift > 0.001) contacts++
-          else assert(Math.abs(x - previous.x + (foot.x - last.x) * petWidth / modelSize) <= 1, 'Planted foot slid')
+          if (previous.raised === i) contacts++
+          else {
+            assert(Math.abs(x - previous.x + (foot.x - last.x) * petWidth / modelSize) <= 1, 'Planted foot slid sideways')
+            assert(Math.abs(y - previous.y - (foot.lift - last.lift) * petWidth / modelSize) <= 1, 'Planted foot slid vertically')
+          }
         })
       }
-      previous = { feet, x, offset }
+      previous = { feet, x, y, raised, offset }
     }
     assert.equal(contacts, 2 * walk.steps)
-    assert.equal(walkAt(motions.walk.frames / 2).offset, 1)
-    assert.equal(previous.offset, 0)
+    assert.equal(walkAt(motions.walk.frames / 2).offset, 0.5)
+    assert.equal(previous.offset, 1)
+    assert.deepEqual([previous.x, previous.y], [dx, dy])
+  }
+})
+
+function travelFrames(dx, dy, from) {
+  const mode = !dy ? 'walk' : !dx ? 'climb' : 'diagonal'
+  return Array.from({ length: motions[mode].frames }, (_, i) =>
+    sampleMotion(mode, i * frameMs, from, 0, undefined, { travel: { dx, dy } }))
+}
+
+test('uphill reaches high, downhill braces low, and both lead with the travelling side', () => {
+  for (const direction of [-1, 1]) {
+    const lead = direction < 0 ? 'left' : 'right'
+    const trail = direction < 0 ? 'right' : 'left'
+    const up = travelFrames(direction * 168, -168).slice(21, 39)
+    const down = travelFrames(direction * 168, 168).slice(21, 39)
+    assert(up.every(p => p.st.lookY < 0 && p.st.lookX * direction > 0))
+    assert(down.every(p => p.st.lookY > 0 && p.st.lookX * direction > 0))
+    assert(up.some(p => p[lead][5] < 360 && p[lead][4] > 400), 'Reach above the cheek')
+    assert(down.every(p => p[lead][5] > 600 && p[trail][4] > 350), 'Open the trailing arm to balance')
+  }
+  const climb = travelFrames(0, -168).slice(21, 39)
+  const descend = travelFrames(0, 168).slice(21, 39)
+  for (const paw of ['left', 'right']) {
+    assert(climb.some(p => p[paw][5] < 260) && climb.some(p => p[paw][8] > 0.7))
+    assert(descend.every(p => p[paw][5] > 580), 'Look and feel for the next foothold below')
+  }
+})
+
+test('eight directions maintain limb proportions and smooth wrists through launch, pause and release', () => {
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) {
+    if (!x && !y) continue
+    for (const length of [60, y ? walk.climbDistance : walk.distance]) {
+      const frames = travelFrames(x * length, y * length, sampleMotion('idle', 0))
+      frames.forEach((pose, i) => {
+        for (const key of ['left', 'right']) {
+          const [sx, sy, ex, ey, wx, wy] = pose[key]
+          const upper = Math.hypot(ex - sx, ey - sy)
+          const lower = Math.hypot(wx - ex, wy - ey)
+          const label = `${x},${y} frame ${i} ${key}`
+          assert(upper >= 130 && upper <= 210 && lower >= 82 && lower <= 185, 'Distorted limb at ' + label)
+          if (!i) continue
+          const last = frames[i - 1][key]
+          const jump = Math.hypot(wx - last[4], wy - last[5]) * petWidth / modelSize
+          assert(jump < 10, `Wrist jumped ${jump} at ${label}`)
+        }
+      })
+    }
+  }
+})
+
+test('chosen direction, album poster and automatic travel use the same action, including at a blocked edge', () => {
+  for (const [name, x, y] of [
+    ['scrambleLeft', -1, -1], ['climbUp', 0, -1], ['scrambleRight', 1, -1],
+    ['walkLeft', -1, 0], ['walkRight', 1, 0],
+    ['skipLeft', -1, 1], ['stepDown', 0, 1], ['skipRight', 1, 1]
+  ]) {
+    const length = y ? walk.climbDistance : walk.distance
+    const frames = travelFrames(x * length, y * length)
+    const poster = posterPose(name)
+    assert.equal(Math.sign(poster.st.lookX) || 0, x)
+    if (y) assert.equal(Math.sign(poster.st.lookY), y)
+    for (const i of [21, 25, 30, 91, 128]) {
+      const expected = { ...frames[i], mode: name }
+      assert.deepEqual(sampleMotion(name, i * frameMs), expected)
+      assert.deepEqual(sampleMotion(name, i * frameMs, undefined, 0, undefined, { travel: { dx: 0, dy: 0 } }), expected)
+      assert.equal(expected.tailTurn, x > 0 ? 1 : 0)
+    }
   }
 })
 
 test('walking keeps the head moving forward and swings each arm opposite its own foot', () => {
   for (const distance of [-walk.distance, 72, -48]) {
-    const at = f => sampleMotion('walk', f * frameMs, undefined, 0, undefined, { distance })
+    const at = f => sampleMotion('walk', f * frameMs, undefined, 0, undefined, { travel: { dx: distance, dy: 0 } })
     const head = f => distance * walkAt(f).offset + at(f).st.dx * petWidth / modelSize
-    for (const start of [walk.lead, motions.walk.frames / 2 + walk.turn / 2]) {
-      const direction = Math.sign(distance) * (start === walk.lead ? 1 : -1)
+    for (const start of [walk.lead, motions.walk.frames / 2 + walk.pause / 2]) {
+      const direction = Math.sign(distance)
       for (let i = 1; i < walk.steps - 1; i++) {
         const f = start + i * walk.stepFrames
         const contact = at(f)
@@ -92,7 +195,7 @@ test('walking keeps the head moving forward and swings each arm opposite its own
       }
     }
     const pivot = at(motions.walk.frames / 2)
-    assert(pivot.st.lookX * distance < 0 && pivot.bodyTurn * distance > 0)
+    assert(pivot.st.lookX * distance > 0 && pivot.bodyTurn * distance > 0)
     assert(pivot.leftFoot.lift + pivot.rightFoot.lift < 0.001)
   }
 })
@@ -100,7 +203,7 @@ test('walking keeps the head moving forward and swings each arm opposite its own
 test('the ruff stays over both shoulders through a turn and fades on interruption', () => {
   const idle = sampleMotion('idle', 0)
   for (const distance of [walk.distance, -walk.distance, 72, -48]) {
-    const at = f => sampleMotion('walk', f * frameMs, undefined, 0, undefined, { distance })
+    const at = f => sampleMotion('walk', f * frameMs, undefined, 0, undefined, { travel: { dx: distance, dy: 0 } })
     const last = motions.walk.frames - 1
     assert.equal(at(0).ruff, 0)
     assert.equal(at(last).ruff, 0)

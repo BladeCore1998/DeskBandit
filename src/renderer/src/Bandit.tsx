@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
-import { clipMs, frameMs, isIdleMotion, previewAudioWaitMs, walkAt, type Motion } from '../../shared/motions.mts'
+import { clipMs, frameMs, isIdleMotion, isTravel, previewAudioWaitMs, travelVector, walkAt, type Motion } from '../../shared/motions.mts'
 import { petWidth, posterPose, sampleMotion, type Pose } from './pose.mts'
 import { paintBandit } from './paintBandit'
 
@@ -35,13 +35,14 @@ export function Bandit({ pose, restart, still = false, size = 488, movement, spe
     // Repeated pats, previews and a drag can interrupt even a half-finished
     // transition. Reuse the actual joints from the last painted frame.
     const from = displayed.current
-    const walking = pose === 'walk' && !still
+    const walking = isTravel(pose) && !still
     const lastFrame = isIdleMotion(pose) ? clipMs(pose) - frameMs : Infinity
     // Only the desktop instance may move a window. The album takes a shorter
     // walk entirely inside its card, using the same gait and contact timing.
     const desktop = walking && movement ? window.deskBandit : undefined
-    const timing = { distance: -48, idleOffset: idleOffset.current }
-    if (desktop) void desktop.beginWalk().then(value => { timing.distance = value })
+    const thumbnail = walking && !desktop && isTravel(pose) ? travelVector(pose) : undefined
+    const timing = { travel: thumbnail, idleOffset: idleOffset.current }
+    if (desktop && isTravel(pose)) void desktop.beginWalk(pose).then(value => { timing.travel = value })
     let resting: Pose | undefined
     let id = 0
     let last = -1
@@ -52,7 +53,7 @@ export function Bandit({ pose, restart, still = false, size = 488, movement, spe
       // Account for audio device startup before the first footfall. The window
       // and canvas always consume the same tick, even when audio is unavailable.
       const clock = audio ? Math.max(wall - previewAudioWaitMs, audio.currentTime * 1000) : wall
-      const elapsed = Math.min(wall, clock, lastFrame)
+      const elapsed = desktop && !timing.travel ? 0 : Math.min(wall, clock, lastFrame)
       const tick = Math.floor(elapsed / frameMs)
       // Keep manual playback available even when Windows turns off ambient motion.
       const fixed = still || (reduce.matches && (!!speechUntil || (pose !== 'dance' && !restart)))
@@ -73,11 +74,24 @@ export function Bandit({ pose, restart, still = false, size = 488, movement, spe
           : sampleMotion(pose, elapsed, reduce.matches ? undefined : from, lean, pulse, timing)
         // The window can only move by whole DIPs. Paint the fractional
         // remainder so the planted paw stays still even on shorter walks.
-        const x = walking ? timing.distance * walkAt(tick).offset : 0
-        paintBandit(ctx, frame, size, desktop ? (x - Math.round(x)) * size / petWidth : 0)
+        const fraction = walking ? walkAt(tick).offset : 0
+        const remainder = (distance: number) => (distance * fraction - Math.round(distance * fraction)) * size / petWidth
+        paintBandit(ctx, frame, size, desktop ? remainder(timing.travel?.dx ?? 0) : 0,
+          desktop ? remainder(timing.travel?.dy ?? 0) : 0, !movement)
+        if (movement) {
+          // Align the clipped canvas with the work-area boundary, including
+          // the normal 5px overlap at the bottom of the desktop stage.
+          const x = frame.cling * (window.innerWidth - petWidth) / 2
+          const y = -frame.peek * 5 - frame.hang * (window.innerHeight - petWidth + 5)
+          canvas.style.transform = x || y ? `translate(${x}px, ${y}px)` : ''
+        }
         if (walking && !fixed && !document.hidden) {
           if (desktop) desktop.walk(tick)
-          else canvas.style.transform = `translateX(${100 * x / petWidth}%)`
+          else if (thumbnail) {
+            const progress = (fraction - 0.5) * (thumbnail.dy ? 12 : 32)
+            const x = Math.sign(thumbnail.dx) * progress, y = Math.sign(thumbnail.dy) * progress
+            canvas.style.transform = `translate(${x}%, ${y}%)`
+          }
         }
         displayed.current = fixed ? undefined : frame
       }
@@ -96,7 +110,7 @@ export function Bandit({ pose, restart, still = false, size = 488, movement, spe
       // Resume the long, twelve-breath idle sequence after shorter gestures.
       if (pose === 'idle') idleOffset.current += (last + 1) * frameMs
       if (desktop) desktop.walk(null)
-      else if (walking) canvas.style.transform = ''
+      if (walking || movement) canvas.style.transform = ''
       cancelAnimationFrame(id)
       reduce.removeEventListener('change', refresh)
       document.removeEventListener('visibilitychange', refresh)

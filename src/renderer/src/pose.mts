@@ -1,4 +1,4 @@
-import { clipMs, frameMs, motions, phaseAt, walk, walkAt, type Motion } from '../../shared/motions.mts'
+import { clipMs, frameMs, isTravel, motions, phaseAt, travelVector, walk, walkAt, type Motion, type Travel } from '../../shared/motions.mts'
 
 export const modelSize = 1664
 export const petWidth = 244
@@ -24,7 +24,7 @@ function ease(x: number) {
 }
 
 // All channels are absolute, so we can resume from any partially completed gesture.
-export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * clipMs(mode), distance = -walk.distance) {
+export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * clipMs(mode), travel?: Travel) {
   const { sin, cos, max } = Math, τ = Math.PI * 2, a = τ * t, s = sin(a), b = 1 - cos(a)
   const step = (x: number, y: number, v = t) => ease((v - x) / (y - x)),
     beat = (i: number, j: number, k: number, l: number, v = t) => step(i, j, v) * step(l, k, v)
@@ -41,13 +41,18 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
     leftFoot = planted(),
     rightFoot = planted(),
     bodyTurn = 0,
+    tailTurn = 0,
     ruff = 0,
     grooming = 0,
     wig = -3 * b,
+    tailTip = 0,
     lean = 0,
     dip = -4 * b,
     sw = 0,
     air = 0,
+    cling = 0,
+    hang = 0,
+    peek = 0,
     noodle = { y: 790, ang: 0, nick: 0, amount: 0 },
     secondHeart = 0
 
@@ -117,45 +122,52 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
     }
   }
 
-  if (mode === 'walk') {
+  if (isTravel(mode)) {
     const frame = t * motions.walk.frames
-    const { returning, step: index, phase, airborne, swing, center } = walkAt(frame)
-    const first = Math.sign(distance) || -1
-    const direction = returning ? -first : first
+    const { step: index, phase, airborne, swing, center } = walkAt(frame)
+    // Still demonstrate the selected gait in place when a wall blocks it.
+    const { dx, dy } = travel && (travel.dx || travel.dy || !('x' in motions[mode])) ? travel : travelVector(mode)
+    const distance = dy ? walk.climbDistance : walk.distance
+    const direction = Math.sign(dx) || 1
     const side = index % 2 ? -direction : direction
-    const stride = Math.abs(distance) * modelSize / (petWidth * (walk.steps - 1))
-    const pace = Math.sqrt(cl(Math.abs(distance) / walk.distance))
+    const unit = modelSize / (petWidth * 2 * (walk.steps - 1))
+    const pace = Math.sqrt(cl(Math.hypot(dx, dy) / distance))
     const lift = sin(Math.PI * airborne) ** 2
+    const uphill = dy < 0
+    const clearance = !dy ? 54 : uphill ? (dx ? 96 : 76) : (dx ? 57 : 36)
     // Narrow the stance on the first two landings and reopen it on the last
     // two. Each foot holds its own ground position until it lifts again.
-    const footprint = (at: number, foot: number) => {
-      const inset = ease(Math.min(at, walk.steps - 1 - at)) * 0.22
-      return (direction * (at - center) - foot * inset) * stride
+    const footprint = (at: number, foot: number, raised: number) => {
+      const inset = ease(Math.min(at, walk.steps - 1 - at)) * 0.22 * Math.abs(dx) * unit
+      return {
+        x: (at - center) * dx * unit - foot * inset,
+        lift: (center - at) * dy * unit + clearance * pace * raised,
+        pitch: pace * raised * ((dx ? direction * 16 * sin(τ * airborne) : 0) +
+          foot * (uphill ? -13 : dy ? 19 : 0))
+      }
     }
-    const moving = {
-      x: footprint(swing, side),
-      lift: 54 * pace * lift,
-      pitch: direction * 16 * pace * sin(τ * airborne) * lift
-    }
-    const support = { ...planted(), x: footprint(index, -side) }
+    const moving = footprint(swing, side, lift)
+    const support = footprint(index, -side, 0)
     leftFoot = side < 0 ? moving : support
     rightFoot = side > 0 ? moving : support
 
     const mid = motions.walk.frames / 2
-    // Look first, then pivot the shoulders while both feet are down.
-    const face = (lead: number) => first * (beat(4, walk.lead, mid - 7, mid + 5, frame + lead) -
-      beat(mid - 7, mid + 5, motions.walk.frames - walk.lead - 2, motions.walk.frames - 3, frame + lead))
+    // Look first, then turn the shoulders. Glance out at the viewer in the pause.
+    const face = (lead: number) => Math.sign(dx) * beat(4, walk.lead, motions.walk.frames - walk.lead - 2,
+      motions.walk.frames - 3, frame + lead) * (1 - 0.46 * beat(mid - 9, mid - 2, mid, mid + 8, frame + lead))
     const turn = face(0)
     bodyTurn = face(-2)
-    // Keep the ruff over the shoulders through the front-facing pivot.
+    // A glance back during the break shouldn't send the tail through the body.
+    tailTurn = dx > 0 ? beat(1, 15, motions.walk.frames - 15, motions.walk.frames - 1, frame) : 0
+    // Keep the ruff over the shoulders through the pause.
     ruff = beat(0, walk.lead, motions.walk.frames - walk.lead, motions.walk.frames - 1, frame)
-    const travel = index + phase
+    const progress = index + phase
     const weight = -side * sin(Math.PI * phase) * pace
-    const momentum = pace * beat(0, 0.65, walk.steps - 0.65, walk.steps, travel)
+    const momentum = pace * beat(0, 0.65, walk.steps - 0.65, walk.steps, progress)
     // Ease the first and last half-strides to neutral. The wrists and tail
     // trail the shoulders, and the head absorbs most of the vertical bounce.
     const swingAt = (lag: number) => {
-      const u = travel - lag * momentum
+      const u = progress - lag * momentum
       if (u < 1) return -ease(u)
       if (u > walk.steps - 1) return -ease(walk.steps - u)
       return cos(Math.PI * u)
@@ -175,19 +187,179 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
     st.earFlip = -11 * beat(mid - 5, mid - 2, mid, mid + 5, frame)
     st.blink = max(beat(0.22, 0.232, 0.24, 0.26), beat(0.46, 0.475, 0.48, 0.5), beat(0.83, 0.842, 0.85, 0.87))
     st.brow = 8 * beat(0.45, 0.49, 0.53, 0.58)
-    // Arm coordinates are already mirrored. A shared local swing gives
-    // opposite screen-space arcs, each countering the foot on its own side.
     const elbow = pace * swingAt(0.035)
     const wrist = pace * swingAt(0.095)
-    arms = d => {
-      const far = d * Math.sign(bodyTurn)
-      const forward = far * wrist
-      return mix(rest(d), [189 + 32 * far + d * hip, 574 + dip - 5 * far,
-        232 + 44 * far + 37 * elbow + d * hip, 726 + dip - 11 * far * elbow,
-        208 + 68 * far + 88 * wrist + d * hip, 853 + dip - 38 * forward - 30 * wrist ** 2,
-        12 - 29 * pace * swingAt(0.14), 0, 0.17 + 0.1 * forward, 1 - 0.055 * far],
-        Math.abs(bodyTurn))
+    // Angles in each shoulder's outward-facing frame. Unwrapped rotations
+    // keep an overhead reach on the outside arc, including the way back.
+    const opening = beat(0, 21, motions.walk.frames - 22, motions.walk.frames - 1, frame)
+    function strideArm(d: number, upper: number, lower: number, paw: number, spread: number, grip: number) {
+      const base = rest(d)
+      const k = opening
+      const lead = d * bodyTurn
+      const ax = lerp(base[0], 181 + d * hip + 6 * d * lean + 12 * lead, k)
+      const ay = lerp(base[1], 557 + 0.8 * dip + 3 * d * lean, k)
+      const joint = (i: number, angle: number, length: number) => {
+        const x = base[i] - base[i - 2], y = base[i + 1] - base[i - 1]
+        const rad = lerp(Math.atan2(y, x), angle * Math.PI / 180, k)
+        const radius = lerp(Math.hypot(x, y), length, k)
+        return [radius * cos(rad), radius * sin(rad)]
+      }
+      const [ux, uy] = joint(2, upper, 192)
+      const [vx, vy] = joint(4, lower, 166)
+      return [ax, ay, ax + ux, ay + uy, ax + ux + vx, ay + uy + vy,
+        lerp(base[6], paw, k), k * spread, k * grip, 1 - 0.045 * lead * k]
     }
+    if (!dy) {
+      // Left/right stroll. The nearer paw swings across the bib and the
+      // other brushes past the flank, in opposition to the stepping foot.
+      arms = d => {
+        const far = d * direction
+        const forward = far * wrist
+        return mix(rest(d), [189 + 32 * far + d * hip, 574 + dip - 5 * far,
+          232 + 44 * far + 37 * elbow + d * hip, 726 + dip - 11 * far * elbow,
+          208 + 68 * far + 88 * wrist + d * hip, 853 + dip - 38 * forward - 30 * wrist ** 2,
+          12 - 29 * pace * swingAt(0.14), 0, 0.17 + 0.1 * forward, 1 - 0.055 * far],
+          Math.abs(bodyTurn))
+      }
+    } else {
+      const vertical = Math.sign(dy) * ruff
+      st.lookY = vertical * (dx ? 9 : 12)
+      st.chin = 7 * vertical
+      st.dy += 20 * vertical
+      st.cheek = 0.32 * ruff
+    }
+    if (!dx && uphill) {
+      // Climb hand over hand. Fingers open before the high point, then
+      // curl around the hold as the opposite knee comes up.
+      st.tilt = 3 * weight
+      st.dx = hip * 1.4
+      st.dy -= 11 * rise(0.1)
+      dip -= 14 * rise(0.05)
+      wig = -14 * ruff + 10 * elbow
+      arms = d => {
+        const reach = (1 + d * pace * swingAt(0)) / 2
+        const open = cl(0.42 + 0.65 * d * pace * swingAt(-0.18))
+        return strideArm(d, 31 - 85 * reach, -100 + 31 * reach, -176 + 24 * reach, 0.68 * open, 1 - open)
+      }
+    } else if (!dx && dy > 0) {
+      // Back down toe first. Lower the chin, then brace on alternate paws
+      // while the knees soften under the landing.
+      st.tilt = -3.6 * weight
+      st.dx = 20 * weight
+      st.brow += 6 * ruff
+      st.ears += 6 * ruff
+      st.dy += 12 * ruff + 8 * rise(0.38)
+      dip = 18 * ruff + 13 * rise(0.36) - 20 * rise(0.04)
+      wig = -26 * ruff + 9 * wrist
+      arms = d => strideArm(d, 43 + 17 * d * elbow, 22 + 15 * d * wrist,
+        -32 + 15 * d * wrist, 0.48 - 0.25 * d * wrist, 0.19 * (1 - d * wrist))
+    } else if (dx && uphill) {
+      // Scramble up a slope. Lead with the uphill paw, tuck the other
+      // against the bib and push through the ankle underneath it.
+      lean += 4.2 * turn
+      st.dx += 26 * turn
+      st.tilt -= 7.6 * turn
+      st.dy -= 16 * rise(0.1)
+      st.ears -= 4 * ruff
+      dip -= 18 * rise(0.05)
+      wig -= 13 * momentum
+      arms = d => {
+        const reach = (1 + elbow) / 2
+        const open = cl(0.38 + 0.68 * pace * swingAt(-0.12))
+        return d === direction
+          ? strideArm(d, 53 - 88 * reach, -87 + 31 * reach, -159 + 35 * reach, 0.6 * open, 1 - open)
+          : strideArm(d, 55 - 17 * elbow, 238 - 18 * wrist, 123 - 16 * wrist, 0, 0.74)
+      }
+    } else if (dx && dy > 0) {
+      // Skip down a slope. Use the trailing arm and lifted tail as a
+      // counterweight. The leading paw dips just ahead of the landing.
+      lean += 5.3 * turn
+      st.dx += 37 * turn
+      st.tilt += 6.8 * turn
+      st.ears += 7 * rise(0.28)
+      st.mouth = 0.22 * ruff + 0.25 * rise(0.14)
+      dip = 13 * momentum - 42 * rise(0.08)
+      st.dy += 5 * momentum - 17 * rise(0.14)
+      wig -= 23 * ruff + 8 * rise(0.22)
+      arms = d => d === direction
+        ? strideArm(d, 43 - 16 * elbow, 32 - 15 * wrist, -40 - 15 * wrist, 0.42, 0.08)
+        : strideArm(d, 16 + 15 * elbow, -18 + 12 * wrist, -76 + 20 * wrist, 0.54, 0)
+    }
+  }
+
+  if (mode === 'clingLeft' || mode === 'clingRight') {
+    const side = mode === 'clingLeft' ? -1 : 1
+    const hold = beat(0.01, 0.15, 0.855, 0.995)
+    const peekOut = beat(0.16, 0.23, 0.38, 0.51) + 0.8 * beat(0.55, 0.65, 0.736, 0.84)
+    const listen = beat(0.36, 0.44, 0.48, 0.565)
+    const duck = beat(0.42, 0.487, 0.51, 0.602)
+    cling = side * hold
+    // Curl the paws over the rim first. The head follows, tilting
+    // towards the desktop while the wrists stay planted.
+    st.tilt = side * (29 * beat(0.05, 0.195, 0.88, 0.99) + 9 * listen - 5 * peekOut)
+    st.dx = cling * (12 + 13 * sin(2 * a))
+    st.dy = 28 * hold - 47 * peekOut + 87 * duck + 5 * sin(3 * a)
+    st.lookX = -side * (8 * listen - 6 * peekOut)
+    st.lookY = -8 * hold
+    st.brow = 8 * peekOut
+    st.cheek = hold
+    st.happy = hold
+    st.smile = 1 + 0.32 * hold
+    st.mouth = 0.34 * beat(0.565, 0.66, 0.69, 0.75)
+    st.blink = max(beat(0.12, 0.14, 0.15, 0.176), beat(0.32, 0.33, 0.34, 0.36), beat(0.62, 0.635, 0.65, 0.68))
+    st.earFlip = -17 * listen + 9 * beat(0.505, 0.525, 0.53, 0.56)
+    st.ears = 5 * sin(3 * a) * hold
+    wig = 12 * sin(2 * a) * hold
+    arms = d => {
+      const curl = beat(0.02, 0.13, 0.87, 0.98, t + d * side * 0.012)
+      const paw = 263 + 36 * d * side
+      return reach(jointValues(rest(d)), jointValues([178, 604, 338, 622, paw, 493, 176, 0,
+        0.7 + 0.28 * duck, 1.32]), curl)
+    }
+  }
+
+  if (mode === 'hang') {
+    // Reach, hoist the body past the top edge, then let the legs and
+    // striped tail swing with slightly different periods.
+    const grip = beat(0, 0.085, 0.916, 1)
+    const crouch = beat(0, 0.045, 0.05, 0.11)
+    hang = beat(0.045, 0.18, 0.826, 0.974)
+    air = beat(0.045, 0.13, 0.858, 0.974)
+    dip = 43 * crouch - 22 * grip
+    st.dy = dip - 12 * grip
+    st.lookY = -12 * grip
+    st.blink = max(crouch, beat(0.928, 0.955, 0.96, 0.987))
+    st.cheek = 0.6 * grip
+    wig = (17 * sin(2 * a - 1.1) + 4 * sin(5 * a - 0.35)) * air
+    tailTip = -33 * sin(2 * a - 2.45) * hang
+    const kick = (d: number) => {
+      const pedal = sin(3 * a + d * 1.2)
+      const tuck = beat(0.44, 0.492, 0.506, 0.57, t + d * 0.018)
+      return { x: 17 * sin(2 * a) * hang, lift: (33 * pedal + 32 * tuck) * hang,
+        pitch: (d * (6 + 8 * pedal) - 5 * sin(2 * a)) * hang }
+    }
+    leftFoot = kick(-1)
+    rightFoot = kick(1)
+    arms = d => reach(jointValues(rest(d)), jointValues([170, 469, 350, 298, 344, 107, -180, 0, 0.74]), grip)
+  }
+
+  if (mode === 'peek') {
+    // Dip below the sill, peek over it ears first, then bob down once.
+    peek = beat(0.01, 0.145, 0.86, 0.99)
+    const hide = beat(0.075, 0.15, 0.175, 0.257) + 0.36 * beat(0.48, 0.525, 0.532, 0.59)
+    const glance = beat(0.24, 0.287, 0.39, 0.48) - beat(0.56, 0.6, 0.73, 0.8)
+    st.lookX = 9 * glance
+    st.lookY = -8 * peek
+    st.blink = max(beat(0.12, 0.152, 0.18, 0.22), beat(0.4, 0.415, 0.43, 0.452), beat(0.686, 0.701, 0.714, 0.735))
+    st.ears = 6 * peek
+    st.earFlip = -14 * beat(0.28, 0.306, 0.322, 0.35) - 10 * beat(0.345, 0.366, 0.38, 0.406)
+    st.tilt = 11 * glance + 2 * s
+    st.dx = 30 * glance
+    st.dy = (15 + 258 * hide + 8 * cos(3 * a)) * peek
+    st.brow = 9 * peek
+    st.mouth = 0.42 * beat(0.56, 0.61, 0.66, 0.72)
+    st.cheek = 0.79 * peek
+    st.smile = 1 + 0.4 * peek
   }
 
   if (mode === 'stretch') {
@@ -626,8 +798,8 @@ export function poseAt(mode: Motion, t: number, dragLean = 0, elapsedMs = t * cl
     Object.assign(st, { tilt: -2 * lag, dy: 0, blink: 1, smile: 0.72, ears: 10, earFlip: -13 * flick })
   }
   return {
-    mode, st, left: jointValues(arms(-1)), right: jointValues(arms(1)), leftFoot, rightFoot, hip, wig, lean, dip, sw, air,
-    noodle, grooming, bodyTurn, ruff, secondHeart, heartTime: t, curl: mode === 'sleep' ? 1 : 0,
+    mode, st, left: jointValues(arms(-1)), right: jointValues(arms(1)), leftFoot, rightFoot, hip, wig, tailTip, lean, dip, sw, air,
+    noodle, grooming, bodyTurn, tailTurn, ruff, secondHeart, heartTime: t, cling, hang, peek, curl: mode === 'sleep' ? 1 : 0,
     breath: b * 0.5, lag: (1 - cos(a - 0.38)) * 0.5
   }
 }
@@ -656,6 +828,7 @@ function reach(a: Arm, b: Arm, k: number): Arm {
 }
 
 export function transitionMs(from: Pose, to: Motion) {
+  if (from.hang || from.cling || from.peek) return to === 'drag' ? 240 : 480
   if (to === 'drag') return from.curl ? 240 : from.mode === 'dance' || from.mode === 'greet' ? 200 : 120
   if (to === 'sleep') return 800
   if (from.curl) return to === 'greet' || to === 'idle' ? 640 : 360
@@ -688,9 +861,11 @@ export function blendPose(from: Pose, to: Pose, progress: number): Pose {
     left: reach(from.left, to.left, paws), right: reach(from.right, to.right, paws),
     leftFoot: foot(from.leftFoot, to.leftFoot), rightFoot: foot(from.rightFoot, to.rightFoot),
     grooming: mix(from.grooming, to.grooming),
+    cling: mix(from.cling, to.cling), hang: mix(from.hang, to.hang), peek: mix(from.peek, to.peek),
     bodyTurn: mix(from.bodyTurn, to.bodyTurn),
+    tailTurn: mix(from.tailTurn, to.tailTurn),
     ruff: mix(from.ruff, to.ruff),
-    hip: mix(from.hip, to.hip), wig: lerp(from.wig, to.wig, paws), lean: mix(from.lean, to.lean),
+    hip: mix(from.hip, to.hip), wig: lerp(from.wig, to.wig, paws), tailTip: mix(from.tailTip, to.tailTip), lean: mix(from.lean, to.lean),
     dip: mix(from.dip, to.dip), sw: mix(from.sw, to.sw), air: mix(from.air, to.air),
     curl: mix(from.curl, to.curl), breath: mix(from.breath, to.breath), lag: mix(from.lag, to.lag),
     secondHeart: mix(from.secondHeart, to.secondHeart),
@@ -699,14 +874,14 @@ export function blendPose(from: Pose, to: Pose, progress: number): Pose {
 }
 
 export function sampleMotion(mode: Motion, elapsedMs: number, from?: Pose, dragLean = 0, speechPulse?: number,
-  timing?: { distance?: number; idleOffset?: number }): Pose {
+  timing?: { travel?: Travel; idleOffset?: number }): Pose {
   const ms = Math.floor(Math.max(0, elapsedMs) / frameMs) * frameMs
   const duration = from ? transitionMs(from, mode) : 0
   // Aim at the first frame after the transition. Tracking a moving wrist can
   // cross the ±180° seam halfway through a reach and reverse its direction.
   // The clip clock keeps running so dance beats and crunches stay in sync.
   const at = Math.max(ms, duration) + (mode === 'idle' ? timing?.idleOffset ?? 0 : 0)
-  const next = poseAt(mode, phaseAt(mode, at), dragLean, at, timing?.distance)
+  const next = poseAt(mode, phaseAt(mode, at), dragLean, at, timing?.travel)
   // A speech pulse follows the text rhythm, including quiet punctuation.
   // Keep authored bites, laughter, yawns and the surprised intake of breath.
   if (speechPulse !== undefined && !['snack', 'giggle', 'doze', 'surprise'].includes(mode)) {

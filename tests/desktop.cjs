@@ -414,6 +414,100 @@ async function verifyDragBounds(win) {
   }
 }
 
+async function verifyWandering(win) {
+  const page = win.webContents
+  const run = code => page.executeJavaScript(code)
+  if (await run("matchMedia('(prefers-reduced-motion: reduce)').matches")) return
+  await motion(win, 'idle')
+  const original = win.getBounds()
+  const cursor = screen.getCursorScreenPoint
+  const area = screen.getDisplayMatching(original).workArea
+  const x = area.x + Math.floor((area.width - original.width) / 2)
+  const y = area.y + Math.floor((area.height - original.height) / 2)
+  const parked = { x: area.x, y: area.y }
+  let point = parked
+  screen.getCursorScreenPoint = () => point
+  // The pointer capture path is tested above. Drive the same preload
+  // bridge directly here to keep the cursor away from the hover shortcuts.
+  async function drag(phase) {
+    const handled = once(ipcMain, 'pet:drag', { signal: AbortSignal.timeout(3000) })
+    await run(`window.deskBandit.drag('${phase}')`)
+    assert.equal((await handled)[1], phase)
+  }
+  try {
+    // Shorten only the wait for the next breath cycle, keeping the real
+    // animation clock, renderer, IPC and native window movement intact.
+    page.send('pet:activity', 'thinking')
+    await motion(win, 'think')
+    win.setBounds({ ...original, x, y })
+    await run(`{
+      const timeout = window.setTimeout
+      void (window.setTimeout = (fn, ms, ...args) => {
+        if (ms >= 3 * 4480 && ms <= 6 * 4480 && ms % 4480 === 0) {
+          window.setTimeout = timeout
+          return timeout(fn, 100, ...args)
+        }
+        return timeout(fn, ms, ...args)
+      })
+    }`)
+    page.send('pet:activity', 'idle')
+    await motion(win, 'diagonal')
+    await until(() => Math.abs(win.getBounds().y - y) > 10, 'Idle wandering never started')
+    assert(Math.abs(win.getBounds().x - x) > 8)
+    assert(await run("document.querySelector('audio').paused"), 'Automatic wandering must be silent')
+
+    for (const [pose, left, top] of [
+      ['clingLeft', area.x, y], ['clingRight', area.x + area.width - original.width, y],
+      ['hang', x, area.y], ['peek', x, area.y + area.height - original.height]
+    ]) {
+      page.send('pet:activity', 'thinking')
+      await motion(win, 'think')
+      page.send('pet:activity', 'idle')
+      await motion(win, 'idle')
+      const start = win.getBounds()
+      point = { x: start.x + 8, y: start.y + 8 }
+      await drag('start')
+      point = { x: left + 8, y: top + 8 }
+      await drag('move')
+      await drag('end')
+      point = parked
+      await motion(win, pose)
+      const end = win.getBounds()
+      assert(Math.abs(end.x - left) <= 1 && Math.abs(end.y - top) <= 1)
+      await delay(2280)
+      const visible = await run(`(() => {
+        const c = document.querySelector('.pet canvas')
+        const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+        let x1 = c.width, x2 = 0, y1 = c.height, y2 = 0
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+          if (data[4 * (y * c.width + x) + 3] <= 96) continue
+          x1 = Math.min(x1, x)
+          x2 = Math.max(x2, x)
+          y1 = Math.min(y1, y)
+          y2 = Math.max(y2, y)
+        }
+        const r = c.getBoundingClientRect()
+        return { left: r.left + x1 / 2, right: innerWidth - r.left - (x2 + 1) / 2,
+          top: r.top + y1 / 2, bottom: innerHeight - r.top - (y2 + 1) / 2,
+          width: (x2 - x1) / 2, height: (y2 - y1) / 2 }
+      })()`)
+      const edge = { clingLeft: 'left', clingRight: 'right', hang: 'top', peek: 'bottom' }[pose]
+      assert(Math.abs(visible[edge]) < 2, pose + ' does not meet the edge')
+      assert(visible.width > 60 && visible.height > 50)
+      if (pose === 'hang' || pose === 'peek') assert(visible.height < 90, 'Body should stay out of sight')
+      else assert(visible.width < 95 && visible.height < 125, 'Only the tilted head and paws should peek out')
+      await capturePet(win, pose, 0)
+    }
+    page.send('pet:activity', 'thinking')
+    await motion(win, 'think')
+    page.send('pet:activity', 'idle')
+    await motion(win, 'idle')
+  } finally {
+    win.setBounds(original)
+    screen.getCursorScreenPoint = cursor
+  }
+}
+
 // The front window can receive every mouse move. Sending mouseMove directly
 // to the pet here would bypass the Windows click-through failure entirely.
 async function verifyBackgroundHits(win) {
@@ -545,7 +639,7 @@ async function verify(win) {
   await until(opened, 'Expected motion album')
   const album = opened().webContents
   const run = code => album.executeJavaScript(code)
-  await until(() => run("document.querySelectorAll('.motion-card canvas').length === 15"), 'Missing thumbnails')
+  await until(() => run("document.querySelectorAll('.motion-card canvas').length === 12"), 'Missing interaction thumbnails')
   assert.equal(await run("document.querySelector('.motion-card[aria-label=摆爪舞]').innerText.trim()"), '摆爪舞')
   if (process.env.DESKBANDIT_PREVIEW) {
     await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
@@ -558,27 +652,84 @@ async function verify(win) {
   }
   assert.equal(await run("document.querySelector('.album-scroll').scrollHeight <= document.querySelector('.album-scroll').clientHeight"), true)
   assert.equal(await run("document.querySelectorAll('audio').length"), 0)
-  for (const name of await run("Array.from(document.querySelectorAll('.motion-card canvas'), node => node.dataset.motion)")) {
-    const start = win.getBounds()
+  const cards = () => run("Array.from(document.querySelectorAll('.motion-card canvas'), node => node.dataset.motion)")
+  for (const name of await cards()) {
     await run(`document.querySelector('.motion-card canvas[data-motion="${name}"]').parentElement.click()`)
     await motion(win, name)
     await sound(win, name)
-    if (name === 'walk') {
-      await until(() => Math.abs(win.getBounds().x - start.x) >= 54, 'Walk did not move the pet window')
+  }
+  await run("document.querySelector('.album-bar button:last-child').click()")
+  await motion(win, 'idle')
+  await run("document.querySelector('.album-packs button:nth-child(2)').click()")
+  await until(() => run("document.querySelectorAll('.motion-card canvas').length === 8"), 'Missing direction thumbnails')
+  assert(await run("document.querySelector('.album-scroll').scrollHeight <= document.querySelector('.album-scroll').clientHeight"))
+  if (process.env.DESKBANDIT_PREVIEW) {
+    await delay(250)
+    writeFileSync(join(profile, 'compass.png'), (await album.capturePage()).toPNG())
+  }
+  const directions = [
+    ['scrambleLeft', -1, -1], ['climbUp', 0, -1], ['scrambleRight', 1, -1],
+    ['walkLeft', -1, 0], ['walkRight', 1, 0],
+    ['skipLeft', -1, 1], ['stepDown', 0, 1], ['skipRight', 1, 1]
+  ]
+  assert.deepEqual(await cards(), directions.map(([name]) => name))
+  const origin = win.getBounds()
+  await run("document.querySelector('.compare-walks').click()")
+  await until(() => run("Array.from(document.querySelectorAll('.motion-card canvas')).every(c => c.style.transform)"),
+    'Compare should animate all eight thumbnails')
+  assert(await run(`Array.from(document.querySelectorAll('.motion-card canvas')).every(c => {
+    const box = c.getBoundingClientRect()
+    const label = c.nextElementSibling.getBoundingClientRect()
+    return box.bottom - box.height * 0.035 <= label.top
+  })`), 'Paws should clear the thumbnail labels')
+  await delay(820)
+  assert.deepEqual(win.getBounds(), origin, 'Comparing thumbnails should not move the pet')
+  await motion(win, 'idle')
+  await run("document.querySelector('.compare-walks').click()")
+  for (const [name, x, y] of directions) {
+    win.setBounds(origin)
+    const start = win.getBounds()
+    await run(`document.querySelector('.motion-card canvas[data-motion="${name}"]').parentElement.click()`)
+    await motion(win, name)
+    await sound(win, 'walk')
+    await until(() => {
+      const next = win.getBounds()
+      const dx = next.x - start.x, dy = next.y - start.y
+      return (x ? dx * x >= 5 : Math.abs(dx) <= 1) && (y ? dy * y >= 5 : Math.abs(dy) <= 1)
+    }, 'Wrong direction for ' + name)
+    if (name === 'walkLeft') {
+      await until(() => Math.abs(win.getBounds().x - start.x) >= 20, 'Walk did not move the pet window')
       const away = win.getBounds()
       assert(Math.abs(away.y - start.y) <= 1 && Math.abs(away.width - start.width) <= 1)
-      await delay(1900)
+      await delay(3600)
       await motion(win, 'idle')
-      assert(Math.abs(win.getBounds().x - start.x) <= 1, 'Walk did not return to its starting point')
-      await run("window.banditChat.preview('walk')")
-      await until(() => Math.abs(win.getBounds().x - start.x) >= 20, 'Walk did not restart')
+      const end = win.getBounds()
+      assert((end.x - start.x) / (away.x - start.x) > 1, 'A completed walk must stay at its destination')
+      await run("window.banditChat.preview('walkRight')")
+      await until(() => Math.abs(win.getBounds().x - end.x) >= 20, 'Walk did not restart')
       await run("window.banditChat.preview('idle')")
       await motion(win, 'idle')
       const stopped = win.getBounds()
       await delay(430)
       assert.deepEqual(win.getBounds(), stopped, 'A stopped walk must not continue moving')
-      assert(Math.abs(stopped.x - start.x) >= 19, 'Interrupting a walk must not snap back')
+      assert(Math.abs(stopped.x - end.x) >= 19, 'Interrupting a walk must not snap back')
     }
+    await run("window.banditChat.preview('idle')")
+    await motion(win, 'idle')
+  }
+  await run("document.querySelector('.album-packs button:last-child').click()")
+  await until(() => run("document.querySelectorAll('.motion-card canvas').length === 6"), 'Missing rest thumbnails')
+  assert(await run("document.querySelector('.album-scroll').scrollHeight <= document.querySelector('.album-scroll').clientHeight"))
+  if (process.env.DESKBANDIT_PREVIEW) {
+    await delay(250)
+    writeFileSync(join(profile, 'wander.png'), (await album.capturePage()).toPNG())
+  }
+  for (const name of await cards()) {
+    await run(`document.querySelector('.motion-card canvas[data-motion="${name}"]').parentElement.click()`)
+    await motion(win, name)
+    if (['clingLeft', 'clingRight', 'hang', 'peek'].includes(name)) {
+      await until(() => page.executeJavaScript("document.querySelector('audio').paused"), 'Edge rests should be silent')
+    } else await sound(win, name)
   }
   await page.executeJavaScript("document.querySelector('audio').addEventListener('playing', () => window.replayed = true, {once:true})")
   await run("document.querySelector('.motion-card[aria-pressed=true]').click()")
@@ -644,6 +795,7 @@ app.once('browser-window-created', (_, win) => {
     try {
       await verify(win)
       await require('./shortcuts.cjs')(win, { profile, until, motion, sound, clickTray })
+      await verifyWandering(win)
       await verifyChat(win)
       console.log('DeskBandit desktop checks passed')
       clearTimeout(timeout)

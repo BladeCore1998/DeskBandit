@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { bandit, channels, petActions, type PanelPage } from '../shared/bandit.mts'
 import { desktopLabels, isPage, isSheet, sheets, type Sheet } from '../shared/shortcuts.mts'
 import { chatChannels } from '../shared/chat.mts'
-import { isPreview, motions, walkAt } from '../shared/motions.mts'
-import { besidePet, defaultPosition, keepOnScreen, size, walkDistance } from './position.mts'
+import { isPreview, isTravel, motions, walkAt, type Travel } from '../shared/motions.mts'
+import { besidePet, defaultPosition, edgeAt, keepOnScreen, size, walkRoute } from './position.mts'
 import { attachChat } from './agent/controller'
 import { prepareProfile, profilePaths, readDistribution } from './profile.mts'
 
@@ -86,7 +86,8 @@ async function launch(edition: string) {
   tray.setToolTip(title)
   let sheet: { window: BrowserWindow; kind: Sheet; petHidden: boolean } | undefined
   let dragOffset: Point | null = null
-  let route: { origin: Point; distance: number; lastX: number } | undefined
+  let route: { origin: Point; travel: Travel; last: Point } | undefined
+  let dragged = false
 
   function moveTo(point: Point) {
     // On fractional Windows scaling, setPosition can reuse an outward-rounded
@@ -116,6 +117,7 @@ async function launch(edition: string) {
   }
 
   function openSheet(kind: Sheet, { confirmExit = false } = {}) {
+    route = undefined
     sheet?.window.close()
     const petHidden = !win.isVisible()
     const additionalArguments = ['--deskbandit-sheet=' + kind]
@@ -125,7 +127,7 @@ async function launch(edition: string) {
     const area = screen.getDisplayMatching(pet).workArea
     const popup = new BrowserWindow({
       title: (confirmExit ? desktopLabels.exit : sheets[kind].title) + ' · ' + edition, icon, parent: win,
-      ...besidePet(pet, area, 302, 256),
+      ...besidePet(pet, area, 302, kind === 'settings' && !confirmExit ? 288 : 256),
       alwaysOnTop: true, skipTaskbar: true, transparent: true, hasShadow: false,
       frame: false, resizable: false, show: false, fullscreenable: false,
       webPreferences: { ...preferences, additionalArguments }
@@ -238,15 +240,21 @@ async function launch(edition: string) {
   ipcMain.on(channels.observed, (event, action) => {
     if (trusted(event) && petActions.includes(action)) observe(action)
   })
-  // The renderer supplies only a clip frame. Keep the screen coordinates,
+  function checkEdge() {
+    const pet = win.getBounds()
+    const edge = edgeAt(pet, screen.getDisplayMatching(pet).workArea)
+    if (edge) win.webContents.send(channels.edge, edge)
+  }
+
+  // The renderer supplies only a gait and clip frame. Keep the screen coordinates,
   // travel limits and the original anchor here, independent of DPI rounding.
-  ipcMain.handle(channels.beginWalk, event => {
-    if (!trusted(event) || dragOffset || sheet || !win.isVisible()) return 0
+  ipcMain.handle(channels.beginWalk, (event, motion) => {
+    if (!trusted(event) || !isTravel(motion) || dragOffset || sheet || !win.isVisible()) return { dx: 0, dy: 0 }
     const origin = win.getBounds()
     const area = screen.getDisplayMatching(origin).workArea
-    const distance = walkDistance(origin, area, panel?.isVisible() ? panel.getBounds() : undefined)
-    route = { origin, distance, lastX: origin.x }
-    return distance
+    const travel = walkRoute(origin, area, motion, panel?.isVisible() ? panel.getBounds() : undefined)
+    route = { origin, travel, last: origin }
+    return travel
   })
   ipcMain.on(channels.walk, (event, frame) => {
     if (!trusted(event) || !route) return
@@ -255,11 +263,18 @@ async function launch(edition: string) {
       return
     }
     if (!Number.isInteger(frame) || frame < 0 || frame >= motions.walk.frames) return
-    const { origin, distance } = route
-    const x = origin.x + Math.round(distance * walkAt(frame).offset)
-    if (x === route.lastX) return
-    route.lastX = x
-    moveTo({ x, y: origin.y })
+    const { origin, travel, last } = route
+    const { offset } = walkAt(frame)
+    const x = origin.x + Math.round(travel.dx * offset)
+    const y = origin.y + Math.round(travel.dy * offset)
+    if (x !== last.x || y !== last.y) {
+      route.last = { x, y }
+      moveTo(route.last)
+    }
+    if (offset === 1) {
+      route = undefined
+      checkEdge()
+    }
   })
   ipcMain.on(channels.drag, (event, phase) => {
     if (!trusted(event)) return
@@ -267,14 +282,17 @@ async function launch(edition: string) {
     const cursor = screen.getCursorScreenPoint()
     if (phase === 'start') {
       route = undefined
+      dragged = false
       const [x, y] = win.getPosition()
       dragOffset = { x: cursor.x - x, y: cursor.y - y }
     } else if (phase === 'move' && dragOffset) {
+      dragged = true
       moveTo({ x: cursor.x - dragOffset.x, y: cursor.y - dragOffset.y })
     } else if (phase === 'end' && dragOffset) {
       dragOffset = null
       const [x, y] = win.getPosition()
       moveTo(keepOnScreen({ x, y }, screen.getDisplayNearestPoint(cursor).workArea))
+      if (dragged) checkEdge()
     }
   })
 

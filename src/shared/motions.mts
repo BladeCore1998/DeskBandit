@@ -3,14 +3,16 @@ export const frameMs = 40
 // Manual idle previews follow the sound clock, with a bounded wait for audio startup.
 export const previewAudioWaitMs = 250
 // The first and last steps cover half a stride, starting and ending feet together.
-export const walk = { lead: 12, steps: 8, stepFrames: 9, turn: 16, distance: 140 }
+export const walk = { lead: 12, steps: 8, stepFrames: 9, pause: 16, distance: 280, climbDistance: 168 }
 const legFrames = walk.steps * walk.stepFrames
-const walkFrames = 2 * (walk.lead + legFrames) + walk.turn
+const walkFrames = 2 * (walk.lead + legFrames) + walk.pause
 
 // Both the desktop window and the planted paw follow this same 25 Hz clock.
 export function walkAt(frame: number) {
-  const returning = frame >= walkFrames / 2
-  const start = walk.lead + (returning ? legFrames + walk.turn : 0)
+  // The two eight-step phrases share the footstep track. Pause to look
+  // around halfway, then keep going in the same direction.
+  const leg = frame >= walkFrames / 2 ? 1 : 0
+  const start = walk.lead + leg * (legFrames + walk.pause)
   const time = Math.max(0, Math.min(walk.steps, (frame - start) / walk.stepFrames))
   const step = Math.min(walk.steps - 1, Math.floor(time))
   const phase = time - step
@@ -25,12 +27,33 @@ export function walkAt(frame: number) {
     : step === walk.steps - 1 ? step - (1 - phase) ** 2 / 2
     : step - 0.5 + phase
   const fraction = center / (walk.steps - 1)
-  return { returning, step, phase, airborne, swing, center, offset: returning ? 1 - fraction : fraction }
+  return { step, phase, airborne, swing, center, offset: (leg + fraction) / 2 }
 }
+
+// Compass order is also the reading order in the album. The poster,
+// thumbnail and desktop all use the same signed direction.
+const compass = {
+  scrambleLeft:  { label: '左上攀跃', x: -1, y: -1, frames: walkFrames, poster: 30 / walkFrames },
+  climbUp:       { label: '向上攀爬', x:  0, y: -1, frames: walkFrames, poster: 21 / walkFrames },
+  scrambleRight: { label: '右上攀跃', x:  1, y: -1, frames: walkFrames, poster: 30 / walkFrames },
+  walkLeft:      { label: '向左漫步', x: -1, y:  0, frames: walkFrames, poster: 24 / walkFrames },
+  walkRight:     { label: '向右漫步', x:  1, y:  0, frames: walkFrames, poster: 24 / walkFrames },
+  skipLeft:      { label: '左下小跑', x: -1, y:  1, frames: walkFrames, poster: 23 / walkFrames },
+  stepDown:      { label: '向下探步', x:  0, y:  1, frames: walkFrames, poster: 32 / walkFrames },
+  skipRight:     { label: '右下小跑', x:  1, y:  1, frames: walkFrames, poster: 23 / walkFrames }
+} as const
+export const directions = Object.keys(compass) as (keyof typeof compass)[]
 
 export const motions = {
   idle:    { label: '待机', frames: 112, poster: 0 },
-  walk:    { label: '左右踱步', frames: walkFrames, poster: 0.34 },
+  walk:    { label: '左右漫步', frames: walkFrames, poster: 0.34 },
+  climb:   { label: '上下攀爬', frames: walkFrames, poster: 0.29 },
+  diagonal: { label: '斜向小跑', frames: walkFrames, poster: 0.276 },
+  ...compass,
+  clingLeft:  { label: '左边探头', frames: 200, poster: 0.28 },
+  hang:       { label: '挂着晃脚', frames: 200, poster: 0.37 },
+  clingRight: { label: '右边探头', frames: 200, poster: 0.28 },
+  peek:    { label: '底边偷看', frames: 200, poster: 0.64 },
   stretch: { label: '伸懒腰', frames: 95, poster: 0.47 },
   wash:    { label: '洗洗脸', frames: 90, poster: 0.43 },
   rub:     { label: '搓搓手', frames: 54, poster: 0.43 },
@@ -52,17 +75,39 @@ export const motions = {
 } as const
 export type Motion = keyof typeof motions
 
-export const idleMotions = ['walk', 'stretch', 'wash'] as const satisfies readonly Motion[]
+export const travelMotions = ['walk', 'climb', 'diagonal', ...directions] as const
+export type TravelMotion = typeof travelMotions[number]
+export type Travel = { dx: number; dy: number }
+export function isTravel(value: unknown): value is TravelMotion {
+  return travelMotions.some(name => name === value)
+}
+
+export function travelVector(mode: TravelMotion): Travel {
+  const spec = motions[mode]
+  const x = 'x' in spec ? spec.x : mode === 'climb' ? 0 : -1
+  const y = 'y' in spec ? spec.y : mode === 'walk' ? 0 : -1
+  const distance = y ? walk.climbDistance : walk.distance
+  return { dx: x * distance, dy: y * distance }
+}
+
+export const edgeMotions = ['clingLeft', 'hang', 'clingRight', 'peek'] as const
+export type EdgeMotion = typeof edgeMotions[number]
+export function isEdgeMotion(motion: Motion): motion is EdgeMotion {
+  return edgeMotions.some(name => name === motion)
+}
+
+export const rests = ['clingLeft', 'hang', 'clingRight', 'stretch', 'peek', 'wash'] as const
+export const idleMotions = [...travelMotions, ...rests] as const satisfies readonly Motion[]
 export type IdleMotion = typeof idleMotions[number]
 export function isIdleMotion(motion: Motion): motion is IdleMotion {
   return idleMotions.some(name => name === motion)
 }
 
-export const album = [
+export const interactions = [
   'dance', 'snack', 'happy', 'rub', 'think', 'giggle',
-  'shy', 'proud', 'confirm', 'drag', 'doze', 'sleep',
-  ...idleMotions
+  'shy', 'proud', 'confirm', 'drag', 'doze', 'sleep'
 ] as const satisfies readonly Motion[]
+export const album = [...interactions, ...idleMotions] as const
 export type Preview = typeof album[number] | 'idle'
 export type PreviewChoice = Preview | 'dialogue'
 

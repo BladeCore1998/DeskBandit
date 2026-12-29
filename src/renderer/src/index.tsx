@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { bandit, type PetBridge, type PetAction, type PetActivity } from '../../shared/bandit.mts'
 import type { ChatBridge } from '../../shared/chat.mts'
-import { clipMs, idleMotions, isIdleMotion, previewAudioWaitMs, type IdleMotion, type PreviewChoice } from '../../shared/motions.mts'
+import { clipMs, isEdgeMotion, isIdleMotion, isTravel, previewAudioWaitMs, type IdleMotion, type PreviewChoice } from '../../shared/motions.mts'
 import { demoLineMs, dialogue } from '../../shared/speech.mts'
 import type { Voice } from '../../shared/companion.mts'
 import { ChatPanel } from './ChatPanel'
-import { actionDuration, initialState, presentation, reactTo } from './behavior.mts'
+import { actionDuration, idleGesture, initialState, presentation, reactTo, wanderEnabled, wanderKey } from './behavior.mts'
 import { Bandit, hitBandit } from './Bandit'
 import { MotionAudio } from './MotionAudio'
 import { layoutSpeech, SpeechBubble } from './SpeechBubble'
@@ -26,34 +26,46 @@ type Playback = ReturnType<typeof layoutSpeech> & { index: number; restart: { id
 // Keep the idle rotation separate from interactions, speech and their timers.
 function useIdleMotion(available: boolean) {
   const [motion, setMotion] = useState<IdleMotion>()
+  const [wander, setWander] = useState(wanderEnabled)
   const next = useRef(0)
   useEffect(() => {
+    function update(event: StorageEvent) {
+      if (event.key === wanderKey || event.key === null) setWander(wanderEnabled())
+    }
+    window.addEventListener('storage', update)
+    return () => window.removeEventListener('storage', update)
+  }, [])
+  useLayoutEffect(() => {
     if (!available) {
       setMotion(undefined)
       return
     }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
     let timer: number
+    function play(gesture: IdleMotion) {
+      if (document.hidden || reduce.matches) return
+      window.clearTimeout(timer)
+      setMotion(gesture)
+      timer = window.setTimeout(schedule, clipMs(gesture))
+    }
     function schedule() {
       window.clearTimeout(timer)
       setMotion(undefined)
       if (document.hidden || reduce.matches) return
       const breaths = 3 + Math.floor(Math.random() * 4)
-      timer = window.setTimeout(() => {
-        const gesture = idleMotions[next.current++ % idleMotions.length]
-        setMotion(gesture)
-        timer = window.setTimeout(schedule, clipMs(gesture))
-      }, breaths * clipMs('idle'))
+      timer = window.setTimeout(() => play(idleGesture(next.current++, wander)), breaths * clipMs('idle'))
     }
     schedule()
+    const off = wander ? desktop.onEdge(play) : undefined
     reduce.addEventListener('change', schedule)
     document.addEventListener('visibilitychange', schedule)
     return () => {
+      off?.()
       window.clearTimeout(timer)
       reduce.removeEventListener('change', schedule)
       document.removeEventListener('visibilitychange', schedule)
     }
-  }, [available])
+  }, [available, wander])
   return available ? motion : undefined
 }
 
@@ -146,7 +158,7 @@ function Pet() {
   }), [])
   useEffect(() => {
     if (!preview || preview.motion === 'dialogue' || !isIdleMotion(preview.motion)) return
-    if (document.hidden || (preview.motion === 'walk' && (pressed || expanded || sheetOpen))) {
+    if (document.hidden || ((isTravel(preview.motion) || isEdgeMotion(preview.motion)) && (pressed || expanded || sheetOpen))) {
       setPreview(undefined)
       return
     }
@@ -158,7 +170,7 @@ function Pet() {
     desktop.previewChanged(preview?.motion ?? 'idle')
     if (!preview) return
     const { motion, step } = preview
-    const audio = motion !== 'dialogue' && isIdleMotion(motion) ? player.current : null
+    const audio = motion !== 'dialogue' && isIdleMotion(motion) && !isEdgeMotion(motion) ? player.current : null
     const finish = () => {
       setPreview(motion === 'dialogue' && step + 1 < demo.pages.length ? { motion, step: step + 1 } : undefined)
     }
@@ -358,7 +370,7 @@ function Pet() {
         }}
       >
         <Bandit pose={pose} restart={restart} movement={movement} speechUntil={page ? speechUntil : undefined}
-          previewAudio={preview && isIdleMotion(pose) ? player : undefined} />
+          previewAudio={preview && isIdleMotion(pose) && !isEdgeMotion(pose) ? player : undefined} />
       </button>
       {expanded && !dragging && <Shortcuts sleeping={sleeping} onChoose={choose}/>}
     </main>

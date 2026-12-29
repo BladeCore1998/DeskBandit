@@ -16,8 +16,9 @@ function subscribe<T>(channel: string, handler: (value: T) => void) {
 
 const pet: PetBridge = {
   drag: phase => ipcRenderer.send(channels.drag, phase),
-  beginWalk: () => ipcRenderer.invoke(channels.beginWalk),
+  beginWalk: motion => ipcRenderer.invoke(channels.beginWalk, motion),
   walk: frame => ipcRenderer.send(channels.walk, frame),
+  onEdge: handler => subscribe(channels.edge, handler),
   onSheetOpen: handler => subscribe(channels.sheetOpen, handler),
   setInteractive: value => ipcRenderer.send(channels.interactive, value),
   onCursor: handler => subscribe(channels.cursor, handler),

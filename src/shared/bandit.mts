@@ -1,6 +1,6 @@
 import type { Activity } from './chat.mts'
 import type { Voice } from './companion.mts'
-import type { PreviewChoice } from './motions.mts'
+import type { EdgeMotion, PreviewChoice, Travel, TravelMotion } from './motions.mts'
 import type { Speech } from './speech.mts'
 import type { Play, Sheet } from './shortcuts.mts'
 
@@ -21,6 +21,7 @@ export const channels = {
   drag: 'pet:drag',
   beginWalk: 'pet:begin-walk',
   walk: 'pet:walk',
+  edge: 'pet:edge',
   sheetOpen: 'pet:sheet-open',
   interactive: 'pet:interactive',
   cursor: 'pet:cursor',
@@ -40,8 +41,9 @@ export const channels = {
 
 export interface PetBridge {
   drag(phase: DragPhase): void
-  beginWalk(): Promise<number>
+  beginWalk(motion: TravelMotion): Promise<Travel>
   walk(frame: number | null): void
+  onEdge(handler: (edge: EdgeMotion) => void): () => void
   onSheetOpen(handler: (open: boolean) => void): () => void
   setInteractive(value: boolean): void
   onCursor(handler: (point: { x: number; y: number } | null) => void): () => void

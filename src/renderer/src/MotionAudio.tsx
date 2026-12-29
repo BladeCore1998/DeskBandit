@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { isIdleMotion, type Motion } from '../../shared/motions.mts'
+import { isEdgeMotion, isIdleMotion, isTravel, type Motion } from '../../shared/motions.mts'
 import { initialState, type PetState } from './behavior.mts'
 
 const volumeKey = 'deskbandit.actionVolume'
@@ -76,12 +76,12 @@ export function MotionAudio({ pose, state, preview, speech, count, player }: Pla
     if (pose === last?.pose && preview === last.preview && speech === last.speech && (speech || pose !== state.pose)) return
     const audio = player.current!
     audio.pause()
-    if (pose === 'idle' || (!preview && isIdleMotion(pose)) || document.hidden) return
+    if (pose === 'idle' || isEdgeMotion(pose) || (!preview && isIdleMotion(pose)) || document.hidden) return
     // Releasing a drag or stopping a preview only restores the underlying picture.
     if (!preview && !speech && pose !== 'drag' && last?.state === state &&
         (last.preview || last.pose === 'drag' || pose === 'greet')) return
 
-    let sound: string = pose
+    let sound: string = isTravel(pose) ? 'walk' : pose
     if (pose === 'hug') sound = 'nuzzle'
     if (pose === 'surprise') sound = 'wake'
     if (pose === 'greet' && !speech && state !== initialState) sound = 'wake'

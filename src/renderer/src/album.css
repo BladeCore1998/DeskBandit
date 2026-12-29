@@ -25,6 +25,26 @@
 }
 .album-bar .demo { margin-left: auto; margin-right: 8px; }
 .album-bar .demo:hover { background: #ffdaad; }
+.album-packs {
+  display: flex;
+  margin: 0 16px 10px;
+  padding: 3px;
+  border: 1px solid #ebd4b6;
+  border-radius: 14px;
+  background: #f5e7d3;
+}
+.album-packs button {
+  flex: 1;
+  padding: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.album-packs [aria-pressed=true] {
+  background: #fffefa;
+  box-shadow: 0 1px 3px #6f3c1638;
+  color: #8b411c;
+}
 .album-scroll {
   flex: 1;
   scrollbar-width: thin;
@@ -32,12 +52,29 @@
   padding: 2px 16px 15px;
 }
 .album-grid {
+  --rows: 4;
   display: grid;
   grid-template-columns: repeat(3, minmax(0,1fr));
   grid-auto-rows: minmax(80px,1fr);
   gap: 7px 9px;
   height: 100%;
 }
+.album-grid.rest-pack { --rows: 3; }
+.album-grid .compare-walks {
+  grid-area: 2 / 2;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 3px;
+  color: #8b411c;
+  background: #ffe3b6;
+  border: 1px solid #dfac77;
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.album-grid .compare-walks:hover { background: #ffd49b; }
+.compare-walks small { font-size: 11px; font-weight: 400; }
 .album-grid .motion-card {
   display: flex;
   flex-direction: column;
@@ -53,10 +90,19 @@
   line-height: 19px;
 }
 .motion-card .bandit {
-  width: min(94%, clamp(60px, calc((100vh - 252px) / 5), 112px));
+  width: min(94%, clamp(60px, calc((100vh - 273px) / var(--rows)), 112px));
   margin: -3px 0;
   pointer-events: none;
 }
+.direction-pack .motion-card .bandit {
+  /* Keep the lowest toe above the label throughout the vertical travel. */
+  width: min(83%, clamp(49px, calc((100vh - 295px) / 3), 100px));
+  margin: 0 0 5px;
+}
+.motion-card [data-motion=clingLeft] { border-left: 2px solid #e8c6a4; }
+.motion-card [data-motion=clingRight] { border-right: 2px solid #e8c6a4; }
+.motion-card [data-motion=hang] { border-top: 2px solid #e8c6a4; position: relative; top: 6px; }
+.motion-card [data-motion=peek] { border-bottom: 2px solid #e8c6a4; position: relative; bottom: 7px; }
 .album-grid .motion-card:hover { background: #fff2de; border-color: #d9a878; }
 .album-grid .motion-card[aria-pressed=true] {
   border-color: #c26632;

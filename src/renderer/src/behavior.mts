@@ -1,5 +1,5 @@
 import { bandit, type PetAction, type PetActivity } from '../../shared/bandit.mts'
-import { clipMs, type Motion, type Preview } from '../../shared/motions.mts'
+import { clipMs, type IdleMotion, type Motion, type Preview } from '../../shared/motions.mts'
 import type { Voice } from '../../shared/companion.mts'
 import type { Gesture } from '../../shared/speech.mts'
 
@@ -15,6 +15,19 @@ export const initialState: PetState = {
   pose: 'greet',
   message: `嗨，我是${bandit.nameZh}！`,
   pats: 0
+}
+
+export const wanderKey = 'deskbandit.wander'
+export function wanderEnabled() {
+  return localStorage.getItem(wanderKey) !== 'false'
+}
+
+// Alternate exploring with short breaks. Edge rests are triggered on arrival.
+const wandering = ['diagonal', 'walk', 'climb'] as const
+const stationary = ['stretch', 'wash'] as const
+export function idleGesture(index: number, wander: boolean): IdleMotion {
+  const rotation = wander && index % 2 === 0 ? wandering : stationary
+  return rotation[Math.floor(wander ? index / 2 : index) % rotation.length]
 }
 
 const lines = {
