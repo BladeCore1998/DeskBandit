@@ -1,4 +1,4 @@
-name: Publish server to GHCR
+name: Publish server to GHCR and Tencent Cloud
 
 on:
   push:
@@ -59,16 +59,52 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push verified image
+      - name: Push verified image to GHCR
         run: |
           docker push "$IMAGE:sha-$GITHUB_SHA"
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
 
-      - name: Verify published tags
+      - name: Verify GHCR tags
         run: |
           expected=$(docker image inspect --format '{{.Id}}' "$IMAGE:$VERSION")
           for tag in "sha-$GITHUB_SHA" "$VERSION" latest; do
             docker pull "$IMAGE:$tag"
             test "$(docker image inspect --format '{{.Id}}' "$IMAGE:$tag")" = "$expected"
+          done
+
+      - name: Publish and verify Tencent Cloud tags
+        shell: bash
+        env:
+          TCR_IMAGE: ${{ secrets.TCR_IMAGE }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          if [[ -z "$TCR_IMAGE$TCR_USERNAME$TCR_PASSWORD" ]]; then
+            echo "::notice::Tencent Cloud publishing is not configured. Published to GHCR only."
+            exit 0
+          fi
+          if [[ -z "$TCR_USERNAME" || -z "$TCR_PASSWORD" ]]; then
+            echo "::error::Set both Actions secrets: TCR_USERNAME and TCR_PASSWORD."
+            exit 1
+          fi
+
+          TCR_IMAGE=${TCR_IMAGE:-ccr.ccs.tencentyun.com/bandit/deskbandit-server}
+          if [[ ! "$TCR_IMAGE" =~ ^[a-z0-9.-]+\.(ccs\.tencentyun\.com|tencentcloudcr\.com)/[a-z0-9._-]+/[a-z0-9._-]+$ ]]; then
+            echo "::error::Use a Tencent Cloud registry/namespace/repository for TCR_IMAGE, without a scheme or tag."
+            exit 1
+          fi
+
+          registry=${TCR_IMAGE%%/*}
+          printf '%s' "$TCR_PASSWORD" | docker login "$registry" --username "$TCR_USERNAME" --password-stdin
+          trap 'docker logout "$registry"' EXIT
+
+          source_image="$IMAGE:sha-$GITHUB_SHA"
+          expected=$(docker image inspect --format '{{.Id}}' "$source_image")
+          for tag in "$VERSION" latest; do
+            target="$TCR_IMAGE:$tag"
+            docker tag "$source_image" "$target"
+            docker push "$target"
+            docker pull "$target"
+            test "$(docker image inspect --format '{{.Id}}' "$target")" = "$expected"
           done

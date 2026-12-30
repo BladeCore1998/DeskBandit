@@ -2,8 +2,8 @@ name: deskbandit
 
 services:
   server:
-    image: ${DESKBANDIT_SERVER_IMAGE:-}
-    build: .
+    image: ${DESKBANDIT_SERVER_IMAGE:-ghcr.io/bladecore1998/deskbandit-server:latest}
+    pull_policy: always
     restart: unless-stopped
     environment:
       DESKBANDIT_ROOM_CODES: ${DESKBANDIT_ROOM_CODES:-}

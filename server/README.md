@@ -4,7 +4,7 @@
 
 ## Docker Compose 公网 HTTP 部署
 
-服务器需要 Docker Engine 和 Compose v2 或更新版本。使用 GHCR 镜像时只需复制 `docker-compose.yml` 和 `.env.example`。从源码构建时上传 `server/` 目录，包含 `pyproject.toml` 和 `uv.lock`，跳过 `.venv/` 和本地的 `.env`。以下命令在服务器的部署目录执行。
+服务器需要 Docker Engine 和 Compose v2 或更新版本。默认使用 GHCR 发布的 Linux x86-64 镜像，只需将 `docker-compose.yml` 和 `.env.example` 复制到服务器的部署目录。以下命令均在该目录执行。
 
 1. 准备一台有公网 IP 的服务器，在防火墙和云安全组放行对外的 TCP 端口（默认 8000）。有条件时只允许朋友的来源 IP。默认用 HTTP 和 WebSocket 直连，无需域名和证书。**邀请码和群聊内容会明文传输，请勿发送敏感信息。**
 2. 首次部署时，复制示例配置以允许其他电脑直连。已有 `.env` 会保留。仅本机访问时可以跳过这一步，Compose 默认绑定 `127.0.0.1:8000`。
@@ -16,23 +16,23 @@
 
    如需改用端口 9000，在 `.env` 中设置 `DESKBANDIT_PORT=9000`，并将下方健康检查和客户端直连地址中的端口改为 9000。容器内仍使用 8000。
 
-3. 选择一种方式启动。更新时重复对应的命令。
-
-   **使用 GHCR 镜像（Linux x86-64）**。在 `.env` 中启用 `DESKBANDIT_SERVER_IMAGE=ghcr.io/bladecore1998/deskbandit-server:latest`，也可以将 `latest` 换成已发布的桌面端版本号，如 `0.5.2`。私有镜像需要先用有读取权限的账号执行 `docker login ghcr.io`。
+3. 启动或更新时执行同一条命令。Compose 会拉取 `ghcr.io/bladecore1998/deskbandit-server:latest`。如需指定版本，可在 `.env` 中设置 `DESKBANDIT_SERVER_IMAGE=ghcr.io/bladecore1998/deskbandit-server:0.5.2`。
 
    ```sh
-   docker compose up -d --pull always --no-build --wait
-   ```
-
-   **从源码构建**。保持 `DESKBANDIT_SERVER_IMAGE` 未设置，Docker 会用 uv 按锁文件安装运行依赖。
-
-   ```sh
-   docker compose up -d --build --wait
+   docker compose up -d --wait
    ```
 
    从旧版代理切换到 HTTP 直连时，添加 `DESKBANDIT_BIND=0.0.0.0`，注释掉 `COMPOSE_PROFILES=public`。若先前启动过内置 Caddy，可用 `docker compose --profile public stop caddy` 停止它。保留代理的部署可继续使用原配置。
 
 4. 用 `docker compose ps` 检查容器。把示例地址中的 `203.0.113.7` 换成服务器公网 IP，从另一台电脑打开 `http://203.0.113.7:8000/health`，应返回 `{"status":"ok"}`。
+
+### 可选的源码构建
+
+需要测试本地修改或使用其他架构时，在完整的 `server/` 目录执行以下命令。附加配置会从源码构建 `deskbandit-server:local`，Docker 使用 uv 按 `uv.lock` 安装运行依赖。
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+```
 
 ### 创建与管理房间
 
@@ -58,7 +58,7 @@
 
 | 变量 | 填写方式 |
 | --- | --- |
-| `DESKBANDIT_SERVER_IMAGE` | 使用预构建镜像时填写包含标签的完整镜像地址。从源码构建时留空 |
+| `DESKBANDIT_SERVER_IMAGE` | 默认拉取 `ghcr.io/bladecore1998/deskbandit-server:latest`。可填写其他完整镜像地址和标签 |
 | `DESKBANDIT_MAX_ROOMS` | 同时存在的动态房间上限，默认 100，可设 0～1000。固定房间独立计数 |
 | `DESKBANDIT_ROOM_CODES` | 可选，保留长期固定房间。每个码 16～128 位，仅限大小写英文字母、数字、下划线和短横线。多个房间用英文逗号隔开。修改后重新部署 |
 | `DESKBANDIT_DYNAMIC_LLM` | 默认为 0。设为 1 且配置了下列共享模型时，任何能连接的用户都能建房使用该模型，可能产生费用 |
@@ -108,7 +108,22 @@ uv --directory server version --no-sync $(node -p "require('./package.json').ver
 
 推送到 `main` 后，[GitHub Actions](../.github/workflows/server.yml) 会检查锁文件，在构建环境中同步版本并运行测试。镜像通过容器健康检查和 `/openapi.json` 的版本校验后，工作流使用自带的 `GITHUB_TOKEN` 推送到 `ghcr.io/bladecore1998/deskbandit-server`。也可以在 Actions 页面选择 `main` 手动运行。仓库需要允许工作流写入 Packages。
 
-每次发布都会更新 `latest` 和桌面端版本号标签。要固定某次构建，使用 `sha-<完整提交 SHA>` 标签。
+每次发布都会更新 `latest` 和桌面端版本号标签。要固定某次构建，使用 GHCR 的 `sha-<完整提交 SHA>` 标签。
+
+### 同步发布到腾讯云 TCR
+
+默认发布到 `ccr.ccs.tencentyun.com/bandit/deskbandit-server`。在 [GitHub Actions 仓库密钥](https://github.com/BladeCore1998/DeskBandit/settings/secrets/actions) 中添加以下两项。凭证只用于发布，不要写入项目文件或部署用的 `.env`。
+
+| Repository secret | 填写内容 |
+| --- | --- |
+| `TCR_USERNAME` | 腾讯云控制台给出的 `docker login` 用户名 |
+| `TCR_PASSWORD` | 对应的镜像仓库登录密码或访问凭证 |
+
+如需发布到其他腾讯云仓库，可额外设置仓库密钥 `TCR_IMAGE`，填写完整镜像地址，不带协议和标签。请按腾讯云[个人版](https://cloud.tencent.com/document/product/1141/63910)或[企业版](https://cloud.tencent.com/document/product/1141/39287)指引配置命名空间，确保 GitHub Actions 运行器能访问仓库，且发布账号有推送和拉取权限。
+
+配置后推送到 `main` 或[手动运行工作流](https://github.com/BladeCore1998/DeskBandit/actions/workflows/server.yml)。GHCR 校验通过后，工作流将同一份镜像按版本号、`latest` 的顺序推送到腾讯云，逐个拉取核对镜像 ID。未设置任何 TCR 密钥时只发布到 GHCR。凭证不全或腾讯云发布失败时，工作流会报错，已发布的 GHCR 标签保留。
+
+Compose 默认仍从 GHCR 拉取。如需改从腾讯云拉取，在服务器的 `.env` 里设置 `DESKBANDIT_SERVER_IMAGE=ccr.ccs.tencentyun.com/bandit/deskbandit-server:latest`。私有仓库需先在服务器上执行 `docker login ccr.ccs.tencentyun.com`。
 
 ## 桌面端与可选的反向代理
 

@@ -1,0 +1,5 @@
+services:
+  server:
+    image: deskbandit-server:local
+    pull_policy: build
+    build: .
