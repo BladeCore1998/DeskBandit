@@ -13,7 +13,8 @@ export const bandit = {
 export const petActions = ['pet', 'feed', 'sleep', 'wake', 'dance'] as const
 export type PetAction = typeof petActions[number]
 export type PetActivity = Activity | 'noted'
-export type PetSignal = PetActivity | { activity: 'replying' | 'done'; speech: Speech; replay?: boolean }
+export type PetSignal = PetActivity | 'room-ended' |
+  { activity: 'replying' | 'done'; speech: Speech; replay?: boolean; room?: boolean }
 export type PanelPage = 'chat' | 'album' | 'book'
 export type DragPhase = 'start' | 'move' | 'end'
 

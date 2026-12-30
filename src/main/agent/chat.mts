@@ -10,6 +10,7 @@ import { Companion, requestedNote } from './companion.mts'
 import { localDay } from './bond.mts'
 import { InputError } from './input-error.mts'
 import { decodeReply, excerpt } from './reply.mts'
+import { RoomHistory } from '../room-history.mts'
 
 type Generate = (request: ModelRequest, emit: (delta: string) => void, signal: AbortSignal) => Promise<void>
 const interactions: Record<PetAction, string> = {
@@ -19,6 +20,7 @@ const interactions: Record<PetAction, string> = {
 
 export class Chat {
   private db: DatabaseSync
+  readonly rooms: RoomHistory
   private companion: Companion
   private generate: Generate
   private connection?: Connection
@@ -33,6 +35,7 @@ export class Chat {
     this.generate = generate
     this.notify = notify
     this.db = new DatabaseSync(path)
+    this.rooms = new RoomHistory(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS chat_turns (
         id INTEGER PRIMARY KEY, scope TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, day TEXT

@@ -88,6 +88,18 @@ body {
 }
 .speech button { font: inherit; color: inherit; border: none; cursor: pointer; padding: 0; background: none; }
 .speech-text { border-radius: 6px; min-width: 0; }
+.speech[data-sender] { padding-block: 4px 6px; min-width: 152px; }
+.speech-sender {
+  display: block;
+  color: #91461f;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.speech[data-sender] .speech-row { line-height: 17px; }
 .speech-row { display: block; font-size: 15px; line-height: 20px; font-weight: bold; white-space: pre; }
 .speech-row [hidden] { display: inline; visibility: hidden; }
 .speech-row :is(.bold, .code, .block) { color: #ad4416; box-shadow: inset 0 -5px var(--accent); }

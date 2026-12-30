@@ -21,7 +21,7 @@ declare global {
 document.title = `DeskBandit · ${bandit.nameZh}`
 const desktop = window.deskBandit
 const demo = desktop && layoutSpeech({ lines: dialogue, more: false })
-type Playback = ReturnType<typeof layoutSpeech> & { index: number; restart: { id: number } }
+type Playback = ReturnType<typeof layoutSpeech> & { index: number; restart: { id: number }; room?: boolean }
 
 // Keep the idle rotation separate from interactions, speech and their timers.
 function useIdleMotion(available: boolean) {
@@ -121,6 +121,11 @@ function Pet() {
     return () => window.clearTimeout(timer)
   }, [state.pose, activity, dragging, preview, expanded, confirming])
   useEffect(() => desktop.onActivity(signal => {
+    if (signal === 'room-ended') {
+      setSpeech(previous => previous?.room ? undefined : previous)
+      setActivity(previous => previous === 'done' ? 'idle' : previous)
+      return
+    }
     if (typeof signal === 'string') {
       setActivity(signal)
       setSpeech(undefined)
@@ -134,8 +139,13 @@ function Pet() {
     const layout = layoutSpeech(signal.speech)
     setActivity(signal.activity)
     setSpeech(previous => {
-      if (previous && !signal.replay) return { ...previous, ...layout }
-      return { ...layout, index: 0, restart: { id: (previous?.restart.id ?? 0) + 1 } }
+      if (previous?.room && signal.room) {
+        // Queue each gesture with its own sender while the current one plays.
+        const pending = previous.pages.slice(previous.index, previous.index + 3)
+        return { ...previous, index: 0, pages: [...pending, ...layout.pages], more: layout.more }
+      }
+      if (previous && !previous.room && !signal.room && !signal.replay) return { ...previous, ...layout }
+      return { ...layout, room: signal.room, index: 0, restart: { id: (previous?.restart.id ?? 0) + 1 } }
     })
   }), [sleeping])
   const advance = useCallback(() => {

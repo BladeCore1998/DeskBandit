@@ -122,6 +122,8 @@ def fresh_code(rooms: dict) -> str:
 class Room:
     def __init__(self, model: RoomModel | None, capacity: int, code: str, *, dynamic=False):
         self.code = code
+        # This non-credential identifies a live room across invitation rotations.
+        self.room_id = secrets.token_urlsafe(12) if dynamic else None
         self.invite_id = secrets.token_urlsafe(12) if dynamic else None
         self.capacity = capacity
         self.members: dict[int, Member] = {}
@@ -137,7 +139,7 @@ class Room:
     def access(self):
         # Dict insertion order gives ownership to the longest connected member,
         # even when a new member takes a lower numbered vacant seat.
-        return dict(code=self.code, inviteId=self.invite_id, owner=next(iter(self.members)))
+        return dict(code=self.code, inviteId=self.invite_id, roomId=self.room_id, owner=next(iter(self.members)))
 
     async def join(self, ws: WebSocket, hello: Join | Create) -> int:
         async with self.lock:

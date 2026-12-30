@@ -23,6 +23,7 @@ const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' })
 export interface Page {
   action: Gesture
   rows: Span[][]
+  source?: string
 }
 
 // Lay out whole graphemes before revealing them. Reserve room for the arrow
@@ -57,7 +58,7 @@ export function paginate(speech: Speech, measure: (glyph: string) => number) {
       }
       if (!rows.length) break
       if (pages.length === 5) return { pages, more: true }
-      pages.push({ action: motion, rows })
+      pages.push({ action: motion, rows, source: speech.source })
       motion = 'reply'
     }
   }

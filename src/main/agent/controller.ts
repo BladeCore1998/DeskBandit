@@ -1,10 +1,14 @@
-import { app, ipcMain, safeStorage, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, clipboard, ipcMain, safeStorage, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chatChannels, type ChatView, type Connection, type SettingsInput, type Progress } from '../../shared/chat.mts'
 import { channels, type PetAction } from '../../shared/bandit.mts'
 import type { BookChange } from '../../shared/companion.mts'
 import type { Speech } from '../../shared/speech.mts'
+import type { RoomJoin, RoomPost } from '../../shared/room.mts'
+import { RoomClient } from '../room.mts'
+import { checkRoom } from '../room-protocol.mts'
+import { RoomSpeech } from './room-speech.mts'
 import { Chat } from './chat.mts'
 import { generate } from './generate'
 import { updateConnection } from './settings.mts'
@@ -18,6 +22,25 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
   let notice = ''
   let saving = false
   let latestSpeech: Speech | undefined
+  let roomSpeech: RoomSpeech | undefined
+
+  function resetRoomSpeech() {
+    if (roomSpeech && !pet.isDestroyed()) pet.webContents.send(channels.activity, 'room-ended')
+    roomSpeech = undefined
+  }
+
+  const room = new RoomClient(generate, (event, roster) => {
+    if (event.type === 'closed' || event.type === 'room') {
+      resetRoomSpeech()
+      if (roster && roster.members.length >= 2) roomSpeech = new RoomSpeech(roster)
+    }
+    const panel = getPanel()
+    if (!panel || panel.isDestroyed()) return
+    panel.webContents.send(chatChannels.roomEvent, event)
+    const speech = roomSpeech?.receive(event)
+    if (!speech || pet.isDestroyed() || !pet.isVisible() || chat?.progress.turn) return
+    pet.webContents.send(channels.activity, { activity: 'done', speech, room: true })
+  })
 
   function notify(progress: Progress, speech?: Speech) {
     latestSpeech = progress.activity === 'done' ? speech : undefined
@@ -93,6 +116,7 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
       if (!panel || panel.isDestroyed() || panel.webContents !== event.sender ||
           event.senderFrame !== panel.webContents.mainFrame) throw new Error('窗口无权访问对话。')
       await ready
+      if (panel !== getPanel() || panel.isDestroyed()) return
       try {
         return await action(input)
       } catch (error) {
@@ -102,6 +126,26 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
     })
   }
   handle(chatChannels.read, view)
+  handle(chatChannels.copyInvitation, async (codeOnly: boolean) => {
+    const link = codeOnly === true ? room.inviteCode : room.inviteLink
+    try { await clipboard.writeText(link) }
+    catch { throw new InputError('复制失败，请检查系统剪贴板后重试。') }
+  })
+  handle(chatChannels.checkRoom, checkRoom)
+  handle(chatChannels.joinRoom, (input: RoomJoin) => {
+    if (saving || chat?.progress.turn) throw new InputError('请先等当前操作结束。')
+    room.join(input, connection, session().notebook().voice, session().rooms)
+  })
+  handle(chatChannels.roomList, () => session().rooms.list())
+  handle(chatChannels.roomHistory, ({ key, before }: { key: string; before?: number }) => session().rooms.page(key, before))
+  handle(chatChannels.clearRoomHistory, (key: string) => session().rooms.clear(key))
+  handle(chatChannels.postRoom, ({ pair, post }: { pair: number; post: RoomPost }) => room.post(pair, post))
+  handle(chatChannels.rotateCode, ({ pair, code }: { pair: number; code: string }) => room.rotateCode(pair, code))
+  function leaveRoom() {
+    resetRoomSpeech()
+    room.leave()
+  }
+  handle(chatChannels.leaveRoom, leaveRoom)
   ipcMain.on(channels.checkIn, async event => {
     if (event.sender !== pet.webContents || event.senderFrame !== pet.webContents.mainFrame) return
     await ready
@@ -153,10 +197,14 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
     session().clear()
     return view()
   })
-  app.once('will-quit', () => chat?.close())
-  return (action: PetAction) => {
+  app.once('will-quit', () => {
+    room.leave()
+    chat?.close()
+  })
+  function observe(action: PetAction) {
     if (connection?.sharePet) {
       try { session().observe(action) } catch { /* Local pet actions still work without the database. */ }
     }
   }
+  return { observe, leaveRoom }
 }

@@ -319,6 +319,8 @@ class DynamicTests(RoomTestCase):
             self.assertEqual(first["access"]["owner"], first["self"])
             a.send_json(dict(type="rotate", pair=first["pair"]))
             fresh = a.receive_json()["access"]
+            self.assertEqual(fresh["roomId"], first["access"]["roomId"])
+            self.assertNotEqual(fresh["roomId"], fresh["inviteId"])
             self.assertRegex(fresh["code"], r"^[A-Z]{5}$")
             self.assertNotEqual(fresh["code"], "PARTY")
             with self.assertRaises(WebSocketDisconnect) as expired, self.join(code="PARTY"):
@@ -335,6 +337,7 @@ class DynamicTests(RoomTestCase):
                 changed = a.receive_json()
                 self.assertEqual(b.receive_json(), changed)
                 self.assertEqual(changed["access"]["code"], "PARTY")
+                self.assertEqual(changed["access"]["roomId"], fresh["roomId"])
                 self.assertNotEqual(changed["access"]["inviteId"], first["access"]["inviteId"])
                 with self.client.websocket_connect("/ws") as bad:
                     bad.send_json(dict(type="join", code="PARTY", inviteId=first["access"]["inviteId"],
@@ -364,6 +367,17 @@ class DynamicTests(RoomTestCase):
                 a.send_json(dict(type="rotate", pair=first["pair"], code="LEMON"))
                 self.assertEqual(a.receive_json()["reason"], "taken")
                 self.assertEqual(set(app.state.rooms), {"PARTY", "LEMON"})
+
+    def test_recycled_code_is_a_new_room_without_a_transcript(self):
+        with self.create("MANGO") as (owner, first):
+            with self.join("小林", "团子", code="MANGO", ai=False) as (guest, group):
+                self.assertEqual(group["access"]["roomId"], first["access"]["roomId"])
+                owner.receive_json()
+                guest.send_json(dict(type="chat", text="只转发", pair=group["pair"], ask=False))
+                self.assertEqual(owner.receive_json()["text"], "只转发")
+                self.assertFalse(app.state.rooms["MANGO"].history)
+        with self.create("MANGO") as (_, second):
+            self.assertNotEqual(first["access"]["roomId"], second["access"]["roomId"])
 
     def test_random_codes_retry_collisions_and_invalid_rotations_are_rejected(self):
         with self.create("PARTY"), patch("main.secrets.choice", side_effect="PARTYABCDEABCDEFROST"):

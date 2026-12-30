@@ -3,6 +3,7 @@ import { channels, type PetAction, type PetBridge, type PetSignal, type PanelPag
 import { chatChannels, type ChatBridge, type Progress } from '../shared/chat.mts'
 import type { PreviewChoice } from '../shared/motions.mts'
 import type { Voice } from '../shared/companion.mts'
+import type { RoomEvent } from '../shared/room.mts'
 import { isPage, isSheet, type SheetBridge } from '../shared/shortcuts.mts'
 
 const page = process.argv.find(arg => arg.startsWith('--deskbandit-page='))?.split('=')[1]
@@ -56,6 +57,18 @@ const chat: ChatBridge = {
   replay: () => ipcRenderer.invoke(chatChannels.replay),
   cancel: () => ipcRenderer.invoke(chatChannels.cancel),
   clear: () => ipcRenderer.invoke(chatChannels.clear),
+  joinRoom: input => ipcRenderer.invoke(chatChannels.joinRoom, input),
+  roomList: () => ipcRenderer.invoke(chatChannels.roomList),
+  roomHistory: (key, before) => ipcRenderer.invoke(chatChannels.roomHistory, { key, before }),
+  clearRoomHistory: key => ipcRenderer.invoke(chatChannels.clearRoomHistory, key),
+  copyInvitation: codeOnly => ipcRenderer.invoke(chatChannels.copyInvitation, codeOnly),
+  rotateCode: (pair, code) => ipcRenderer.invoke(chatChannels.rotateCode, { pair, code }),
+  onInvitation: listener => subscribe(chatChannels.invitation, listener),
+  takeInvitation: () => ipcRenderer.invoke(chatChannels.takeInvitation),
+  checkRoom: address => ipcRenderer.invoke(chatChannels.checkRoom, address),
+  postRoom: (pair, post) => ipcRenderer.invoke(chatChannels.postRoom, { pair, post }),
+  leaveRoom: () => ipcRenderer.invoke(chatChannels.leaveRoom),
+  onRoom: listener => subscribe<RoomEvent>(chatChannels.roomEvent, listener),
   onProgress: handler => subscribe<Progress>(chatChannels.progress, handler)
 }
 

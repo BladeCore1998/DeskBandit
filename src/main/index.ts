@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { bandit, channels, petActions, type PanelPage } from '../shared/bandit.mts'
 import { desktopLabels, isPage, isSheet, sheets, type Sheet } from '../shared/shortcuts.mts'
 import { chatChannels } from '../shared/chat.mts'
+import { invitationFromArgs, type RoomInvitation } from '../shared/room-invite.mts'
 import { isPreview, isTravel, motions, walkAt, type Travel } from '../shared/motions.mts'
 import { besidePet, defaultPosition, edgeAt, keepOnScreen, size, walkRoute } from './position.mts'
 import { attachChat } from './agent/controller'
@@ -32,6 +33,11 @@ async function loadWindow(win: BrowserWindow) {
   else await win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+// The renderer pulls the invitation after subscribing, including on cold start.
+// Keep the link out of renderer arguments, the page URL and application logs.
+let pendingInvitation: RoomInvitation | undefined
+let activate: (() => void) | undefined
+
 async function launch(edition: string) {
   const icon = nativeImage.createFromPath(join(__dirname, '../../resources/deskbandit.png'))
   const win = new BrowserWindow({
@@ -51,7 +57,7 @@ async function launch(edition: string) {
   })
 
   let panel: BrowserWindow | undefined
-  const observe = attachChat(win, () => panel)
+  const { observe, leaveRoom } = attachChat(win, () => panel)
   function openChat(page: PanelPage = 'chat') {
     if (panel) {
       panel.webContents.send(chatChannels.page, page)
@@ -70,7 +76,11 @@ async function launch(edition: string) {
       webPreferences: { ...preferences, additionalArguments: ['--deskbandit-page=' + page] }
     })
     panel = chat
+    chat.webContents.on('render-process-gone', leaveRoom)
+    chat.webContents.on('did-start-loading', leaveRoom)
     chat.once('closed', () => {
+      leaveRoom()
+      pendingInvitation = undefined
       panel = undefined
       if (!win.isDestroyed()) win.webContents.send(channels.confirming, false)
     })
@@ -221,10 +231,16 @@ async function launch(edition: string) {
   ipcMain.on(channels.chat, (event, page) => {
     if (trusted(event)) openChat(isPage(page) ? page : 'chat')
   })
-  function fromPanel(event: IpcMainEvent) {
+  function fromPanel(event: IpcMainEvent | IpcMainInvokeEvent) {
     return panel && !panel.isDestroyed() && event.sender === panel.webContents &&
       event.senderFrame === panel.webContents.mainFrame
   }
+  ipcMain.handle(chatChannels.takeInvitation, (event: IpcMainInvokeEvent) => {
+    if (!fromPanel(event)) return
+    const invitation = pendingInvitation
+    pendingInvitation = undefined
+    return invitation
+  })
   ipcMain.on(chatChannels.preview, (event, motion) => {
     if (!fromPanel(event) || (motion !== 'dialogue' && !isPreview(motion))) return
     if (!win.isVisible() && motion !== 'idle') showPet()
@@ -311,7 +327,6 @@ async function launch(edition: string) {
   win.on('show', updateTrayMenu)
   win.on('hide', updateTrayMenu)
   tray.on('click', showPet)
-  app.on('second-instance', showPet)
   app.on('activate', showPet)
   screen.on('display-removed', resetPosition)
   win.on('closed', () => {
@@ -321,6 +336,15 @@ async function launch(edition: string) {
 
   await loadWindow(win)
   resetPosition()
+  activate = () => {
+    if (!pendingInvitation) return showPet()
+    if (!panel) return openChat()
+    if (panel.isMinimized()) panel.restore()
+    panel.show()
+    panel.focus()
+    panel.webContents.send(chatChannels.invitation)
+  }
+  if (pendingInvitation) activate()
 }
 
 async function start() {
@@ -341,7 +365,20 @@ async function start() {
     throw new Error(`${edition}无法写入数据目录。\n${paths.root}\n${hint}`)
   }
   if (!app.requestSingleInstanceLock()) return app.quit()
-  return app.whenReady().then(() => launch(edition))
+  pendingInvitation = invitationFromArgs(process.argv)
+  app.on('second-instance', (_event, args) => {
+    pendingInvitation = invitationFromArgs(args) ?? pendingInvitation
+    activate?.()
+  })
+  await app.whenReady()
+  if (process.platform === 'win32' && !process.env.TEST_MODE && !process.env.DESKBANDIT_TEST_ROOT) {
+    // Portable builds can move. Bind the handler to the currently launched EXE.
+    if (app.isPackaged) app.setAsDefaultProtocolClient('deskbandit', process.execPath, ['--'])
+    else if (process.defaultApp && !import.meta.env.DEV) {
+      app.setAsDefaultProtocolClient('deskbandit', process.execPath, [appDir, '--'])
+    }
+  }
+  return launch(edition)
 }
 
 void start().catch(error => {

@@ -40,7 +40,8 @@ export function SpeechBubble({ page, speechUntil, next, more, waiting, advance }
   const letter = glyphs[count]?.text
   const last = glyphs[count - 1]?.text
   const complete = count >= glyphs.length
-  const { action } = page
+  const { action, source } = page
+  const text = glyphs.map(g => g.text).join('')
   const open = () => window.deskBandit.openChat()
 
   useEffect(() => {
@@ -63,11 +64,12 @@ export function SpeechBubble({ page, speechUntil, next, more, waiting, advance }
 
   let offset = 0
   const label = next ? '下一句' : more ? '查看完整回复' : '收起台词'
-  return <div className="bubble speech" data-hit="" data-expression={action}
+  return <div className="bubble speech" data-hit="" data-expression={action} data-sender={source}
     onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
     <Charm name={icons[action] ?? 'chat'}/>
     <button className="speech-text" title="打开聊天查看全文" onClick={open}>
-      <span role="status" aria-label={glyphs.map(g => g.text).join('')}>
+      <span role="status" aria-label={source ? source + '，' + text : text}>
+        {source && <span className="speech-sender" title={source} aria-hidden="true">{source}</span>}
         {page.rows.map((row, i) => <span key={i} className="speech-row" aria-hidden="true">
           {row.map(({ text, style }, j) => <span key={j} className={style} hidden={offset++ >= count}>{text}</span>)}
         </span>)}

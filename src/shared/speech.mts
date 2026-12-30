@@ -27,6 +27,7 @@ export interface Line {
 export interface Speech {
   lines: Line[]
   more: boolean
+  source?: string
 }
 
 export const demoLineMs = 3400

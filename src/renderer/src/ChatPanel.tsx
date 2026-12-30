@@ -5,31 +5,16 @@ import { connectionBase, effortLabels, effortOptions, modelId, providerFor } fro
 import portrait from '../../../resources/deskbandit.png'
 import { Bandit } from './Bandit'
 import { MotionAlbum } from './MotionAlbum'
+import './chat.css'
+import { Icon } from './ChatIcon'
+import { RoomPanel } from './RoomPanel'
+import type { RoomInvitation } from '../../shared/room-invite.mts'
 import { voices, type BookChange, type NoteDraft } from '../../shared/companion.mts'
 import { NotebookPanel, Suggestion } from './Notebook'
 import { format } from './lines.mts'
-import './chat.css'
 
 const albumTitle = `${bandit.nameZh}的动作簿`
 const bookTitle = `${bandit.nameZh}的小本子`
-
-const icons = {
-  paw: 'M6 15c1-2 3-5 6-5s5 3 6 5c2 4 0 6-3 5l-3-1-3 1c-3 1-5-1-3-5ZM4 7a1.7 2.3 0 1 0 .01 0ZM9 3a1.7 2.3 0 1 0 .01 0ZM15 3a1.7 2.3 0 1 0 .01 0ZM20 7a1.7 2.3 0 1 0 .01 0Z',
-  book: 'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 16a2 2 0 0 1 2-2h13M9 3v8l3-2 3 2V3',
-  close: 'M6 6l12 12M6 18L18 6',
-  back: 'M20 12H4m7-7-7 7 7 7',
-  settings: 'M4 7h5m4 0h7M4 17h10m4 0h2M13 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0m5 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
-  clear: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
-  send: 'M12 20V4m-7 7 7-7 7 7',
-  replay: 'M4 11a8 8 0 1 1 2 6M4 5v6h6m1-2 5 3-5 3Z',
-  stop: 'M6 6h12v12H6z'
-}
-function Icon({ name }: { name: keyof typeof icons }) {
-  return <svg viewBox="0 0 24 24" width="20" height="20" fill={name === 'stop' ? 'currentColor' : 'none'}
-    stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={icons[name]}/>
-  </svg>
-}
 
 function Setup({ settings, save, busy, error }: {
   settings?: Settings; save(input: SettingsInput): void; busy: boolean; error: string
@@ -123,6 +108,8 @@ function Exchange({ turn }: { turn: Turn }) {
 }
 
 export function ChatPanel({ chat }: { chat: ChatBridge }) {
+  const [room, setRoom] = useState(false)
+  const [invitation, setInvitation] = useState<RoomInvitation>()
   const [album, setAlbum] = useState(chat.initialPage === 'album')
   const [reviewing, setReviewing] = useState(false)
   const [view, setView] = useState<ChatView>()
@@ -140,9 +127,29 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
   const pending = view?.progress.turn
   const turns = view?.turns ?? []
   const suggestion = view?.notebook.suggestion
-  const waiting = !album && (book ? reviewing : !setup && (confirm || !!suggestion && !pending && !busy))
+  const waiting = !room && !album && (book ? reviewing : !setup && (confirm || !!suggestion && !pending && !busy))
+
+  useEffect(() => {
+    function receive() {
+      void chat.takeInvitation().then(link => {
+        if (link) setInvitation(link)
+      }).catch(report)
+    }
+    const off = chat.onInvitation(receive)
+    receive()
+    return off
+  }, [chat])
+  useEffect(() => {
+    if (!invitation || !view || busy || pending) return
+    setAlbum(false)
+    setRoom(true)
+  }, [invitation, view, busy, pending])
 
   useEffect(() => chat.onPage(page => {
+    if (page !== 'chat') {
+      setInvitation(undefined)
+      setRoom(false)
+    }
     setAlbum(page === 'album')
     if (page === 'book') {
       setConfirm(false)
@@ -180,8 +187,8 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
   }, [chat])
 
   useEffect(() => {
-    if (!album && !setup && !pending && !confirm && !book) box.current?.focus()
-  }, [album, setup, !!pending, confirm, book])
+    if (!room && !album && !setup && !pending && !confirm && !book) box.current?.focus()
+  }, [room, album, setup, !!pending, confirm, book])
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [view, setup, book])
@@ -262,7 +269,9 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
       </header>
       <MotionAlbum chat={chat}/>
     </main>}
-    <main className="chat-shell" hidden={album}>
+    {room && <RoomPanel chat={chat} configured={!!settings} invitation={invitation}
+      consumed={() => setInvitation(undefined)} back={() => { setInvitation(undefined); setRoom(false) }}/>}
+    <main className="chat-shell" hidden={album || room}>
       <header>
         {editing || book ? <button title="返回对话" aria-label="返回对话" disabled={busy}
           onClick={back}><Icon name="back"/></button>
@@ -271,6 +280,8 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
           <strong>{book ? bookTitle : editing ? '聊天设置' : bandit.nameZh}</strong>
           {settings && !editing && <small title={settings.baseURL}>{settings.model} · {new URL(settings.baseURL).host}</small>}
         </div>
+        {view && !editing && !book && <button className="open-room" aria-label="多人聊天" title="多人聊天"
+          disabled={busy || !!pending || confirm} onClick={() => setRoom(true)}><Icon name="room"/><span>群聊</span></button>}
         {!editing && !book && <button aria-label={albumTitle} title={albumTitle}
           onClick={() => setAlbum(true)}><Icon name="paw"/></button>}
         {view && !editing && !book && <button aria-label={bookTitle} title={bookTitle} disabled={busy || !!pending}
@@ -298,7 +309,7 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
           <div className="chat-log" ref={log} role="log">
             {!turns.length && !pending && (
               <div className="welcome">
-                <Bandit pose={draft.trim() ? 'rub' : 'greet'} size={288} still={album}/>
+                <Bandit pose={draft.trim() ? 'rub' : 'greet'} size={288} still={album || room}/>
                 <h1>{voices[view.notebook.voice].welcome}</h1>
                 <p>今天想和我聊点什么？</p>
               </div>
