@@ -95,9 +95,16 @@ jobs:
             exit 1
           fi
 
-          registry=${TCR_IMAGE%%/*}
-          printf '%s' "$TCR_PASSWORD" | docker login "$registry" --username "$TCR_USERNAME" --password-stdin
-          trap 'docker logout "$registry"' EXIT
+          # TCR can reject registry-wide login with "no scope specify".
+          # Let Docker request the repository scope on push and pull.
+          umask 077
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
+          jq -n --arg registry "${TCR_IMAGE%%/*}" \
+            '{auths: {($registry): {auth: ((env.TCR_USERNAME + ":" + env.TCR_PASSWORD) | @base64)}}}' \
+            > "$DOCKER_CONFIG/config.json"
+          unset TCR_USERNAME TCR_PASSWORD
 
           source_image="$IMAGE:sha-$GITHUB_SHA"
           expected=$(docker image inspect --format '{{.Id}}' "$source_image")
