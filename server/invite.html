@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>班迪群聊邀请 · DeskBandit</title>
+  <style nonce="{{nonce}}">
+    * { box-sizing: border-box }
+    body {
+      margin: 0; min-height: 100vh; min-height: 100svh; display: grid; place-items: center; padding: 20px;
+      font: 15px/1.7 system-ui, "Microsoft YaHei", sans-serif; color: #40291f;
+      background: radial-gradient(#e6ceaa 1px, transparent 1px) 0 0 / 22px 22px, #fff3db;
+    }
+    main { width: min(100%, 420px); text-align: center; padding: 32px 26px 24px; border-radius: 28px;
+      background: #fffdf7; border: 1px solid #e5ccb0; box-shadow: 0 14px 42px #81542d19; }
+    header { font-size: 14px; font-weight: 700; color: #87411b; display: flex; justify-content: center; align-items: center; gap: 9px }
+    svg { background: #ffdeb5; border-radius: 13px; padding: 6px; transform: rotate(-10deg) }
+    h1 { font-size: clamp(20px, 5vw, 26px); line-height: 1.3; margin: 24px 0 10px }
+    p { margin: 8px 0; color: #725846 }
+    strong { display: inline-block; color: #376745; background: #ecf3df; padding: 3px 12px;
+      border-radius: 10px; overflow-wrap: anywhere; font-size: 14px; max-width: 100% }
+    a { display: block; margin: 24px 0 16px; background: #ffa45e; color: #40291f; border: 2px solid;
+      padding: 10px; border-radius: 16px; box-shadow: 0 3px #40291f; text-decoration: none; font-weight: 700 }
+    a:hover { background: #ffb678 }
+    section { margin-top: 22px; border-top: 1px solid #eadcc9; padding-top: 14px; font-size: 13px }
+    button { font: inherit; border: none; cursor: pointer; color: #88431d; text-decoration: underline;
+      text-underline-offset: 4px; background: none; padding: 6px 10px }
+    input { width: 100%; border: 1px solid #e5ccb0; border-radius: 8px; padding: 8px; font: inherit; color: inherit }
+    [hidden] { display: none }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <ellipse cx="4" cy="10" rx="2.3" ry="3.1"/><ellipse cx="9" cy="5" rx="2.3" ry="3.1"/>
+        <ellipse cx="15" cy="5" rx="2.3" ry="3.1"/><ellipse cx="20" cy="10" rx="2.3" ry="3.1"/>
+        <path d="M5 17Q12 3 19 17C22 24 15 21 12 21S2 24 5 17"/>
+      </svg>
+      DeskBandit · 群聊邀请
+    </header>
+    <h1 id="title">朋友邀请你和班迪一起聊</h1>
+    <strong id="host"></strong>
+    <p id="hint">请用装有新版 DeskBandit 的电脑打开</p>
+    <a id="launch" hidden>打开 DeskBandit 加入房间</a>
+    <section id="backup" hidden>
+      <p>没有自动打开？请先启动一次新版班迪，<br>或把链接粘贴到「聊天 → 群聊 → 联机服务器」。</p>
+      <button type="button" id="copy">复制邀请链接</button>
+      <input id="link" aria-label="邀请链接" readonly hidden>
+    </section>
+    <noscript>请复制地址栏的完整链接，粘贴到班迪的「联机服务器」栏。</noscript>
+  </main>
+  <script nonce="{{nonce}}">
+    const host = document.getElementById('host')
+    const hint = document.getElementById('hint')
+    const launch = document.getElementById('launch')
+    const copy = document.getElementById('copy')
+    host.textContent = location.host
+    if (!/^#(?:[A-Z]{5}(?:\.[\w-]{16})?|[\w-]{16,128})$/.test(location.hash) || location.search || location.username || location.password ||
+        !['http:', 'https:'].includes(location.protocol)) {
+      document.getElementById('title').textContent = '邀请链接无效'
+      hint.textContent = '请让朋友重新复制完整的邀请链接。'
+    } else {
+      const link = location.href
+      if (location.protocol === 'http:') hint.textContent = 'HTTP 会明文传输邀请码和群聊消息。'
+      launch.href = 'deskbandit://join?link=' + encodeURIComponent(link)
+      launch.hidden = false
+      document.getElementById('backup').hidden = false
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(link)
+          copy.textContent = '已复制，请私下分享'
+        } catch {
+          const field = document.getElementById('link')
+          field.value = link
+          field.hidden = false
+          field.focus()
+          field.select()
+          copy.textContent = '链接已选中，请手动复制'
+        }
+      }
+      if (document.visibilityState === 'visible' && window.top === window.self) {
+        location.href = launch.href
+      }
+    }
+  </script>
+</body>
+</html>

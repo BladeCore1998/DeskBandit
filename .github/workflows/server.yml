@@ -1,0 +1,74 @@
+name: Publish server to GHCR
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: server-ghcr-${{ github.ref }}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.23"
+          python-version: "3.12"
+
+      - name: Set server version from package.json
+        run: |
+          version=$(jq -er '.version' package.json)
+          uv --directory server lock --check
+          uv --directory server version --no-sync "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-server" >> "$GITHUB_ENV"
+
+      - name: Test server
+        run: uv --directory server run --locked python -m unittest -v
+
+      - name: Build image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --tag "$IMAGE:$VERSION" --tag "$IMAGE:sha-$GITHUB_SHA" --tag "$IMAGE:latest" server
+
+      - name: Check container health and version
+        working-directory: server
+        run: |
+          export DESKBANDIT_SERVER_IMAGE="$IMAGE:$VERSION"
+          docker compose up -d --no-build --pull never --wait --wait-timeout 60 server
+          curl -fsS http://127.0.0.1:8000/openapi.json | jq -e --arg version "$VERSION" '.info.version == $version'
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified image
+        run: |
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+
+      - name: Verify published tags
+        run: |
+          expected=$(docker image inspect --format '{{.Id}}' "$IMAGE:$VERSION")
+          for tag in "sha-$GITHUB_SHA" "$VERSION" latest; do
+            docker pull "$IMAGE:$tag"
+            test "$(docker image inspect --format '{{.Id}}' "$IMAGE:$tag")" = "$expected"
+          done

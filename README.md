@@ -118,6 +118,10 @@ Bandit（小迪）是一只住在桌面上的小浣熊。点一下摸摸头，�
 
 如果连接失败，检查服务是否正在运行、地址路径及模型名称是否正确。遇到 401 或 403 时，检查密钥及访问权限。不会自动切换到其他服务。
 
+## 多人聊天与传表情
+
+一台服务器可以同时开多个独立房间。默认最多 **100 个动态房间，每间 10 人**，每人可以带一只班迪。按 [Docker Compose 部署说明](server/README.md) 将 `server/.env.example` 复制为 `server/.env`，放行 TCP 8000。可以拉取与桌面端同版本的 GHCR 镜像，也可以在 `server/` 执行 `docker compose up -d --build --wait` 从源码构建。默认只转发消息，邀请码和大模型配置都可以留空。HTTP 直连无需域名和证书，邀请码和消息以明文传输，请勿发送敏感信息。
+
 ## 小迪的小本子
 
 点小迪身边的「小本子」或聊天窗口右上角的书本图标，就能查看[小迪的内置记忆](resources/preview/c/arc-book.png)。第一次打开时，小迪就知道自己是住在桌面上的小浣熊，爱吃干脆面，开心时会跳摆爪舞，还喜欢把零食藏在尾巴后面。
@@ -178,6 +182,7 @@ pnpm dev
 | `pnpm dev` | 启动 Electron 和 Vite 开发服务器 |
 | `pnpm test` | 检查桌宠行为、位置、模型协议、连接设置和会话状态 |
 | `pnpm test:desktop` | 构建后使用隔离的测试目录和本地模拟模型，验证真实桌宠及对话窗口，完成后自动关闭 |
+| `uv --directory server run --locked python -m unittest -v` | 按锁文件准备 `server/.venv` 并运行[服务端测试](server/README.md#验证) |
 | `pnpm exec electron tests/check-in.cjs` | 构建后在隔离目录验证冷启动问候、展示范围和问答记录 |
 | `pnpm build` | 执行 TypeScript 检查并在 `out/` 生成本地运行文件 |
 | `pnpm start` | 启动上一次的构建产物 |

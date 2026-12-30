@@ -1,0 +1,40 @@
+name: deskbandit
+
+services:
+  server:
+    image: ${DESKBANDIT_SERVER_IMAGE:-}
+    build: .
+    restart: unless-stopped
+    environment:
+      DESKBANDIT_ROOM_CODES: ${DESKBANDIT_ROOM_CODES:-}
+      DESKBANDIT_MAX_ROOMS: ${DESKBANDIT_MAX_ROOMS:-100}
+      DESKBANDIT_DYNAMIC_LLM: ${DESKBANDIT_DYNAMIC_LLM:-0}
+      DESKBANDIT_MAX_USERS: ${DESKBANDIT_MAX_USERS:-10}
+      DESKBANDIT_LLM_BASE_URL: ${DESKBANDIT_LLM_BASE_URL:-}
+      DESKBANDIT_LLM_MODEL: ${DESKBANDIT_LLM_MODEL:-}
+      DESKBANDIT_LLM_API_KEY: ${DESKBANDIT_LLM_API_KEY:-}
+    ports:
+      # Older proxy deployments omit DESKBANDIT_BIND and keep their loopback binding.
+      - "${DESKBANDIT_BIND:-127.0.0.1}:${DESKBANDIT_PORT:-8000}:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  caddy:
+    profiles: [public]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    command: ["caddy", "reverse-proxy", "--from", "${DESKBANDIT_DOMAIN:-localhost}", "--to", "server:8000"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

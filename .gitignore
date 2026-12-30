@@ -12,3 +12,5 @@ Thumbs.db
 *.tsbuildinfo
 .vscode/
 .idea/
+server/.venv/
+__pycache__/

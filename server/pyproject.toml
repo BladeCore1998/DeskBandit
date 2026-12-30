@@ -1,0 +1,14 @@
+[project]
+name = "deskbandit-server"
+version = "0.5.2"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "httpx>=0.27,<1",
+    "pydantic>=2.10,<3",
+    "python-dotenv>=1,<2",
+    "uvicorn[standard]>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["httpx2>=2,<3"]
