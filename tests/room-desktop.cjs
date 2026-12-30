@@ -6,6 +6,7 @@ const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const code = 'test-only-room-12345'
+const defaultRoomAddress = '62.234.119.245:8036'
 const shared = process.env.DESKBANDIT_TEST_SHARED === '1'
 
 async function runRoom() {
@@ -128,6 +129,7 @@ async function desktop() {
   const panel = BrowserWindow.getAllWindows().find(w => w !== win)
   if (!panel.isVisible()) await once(panel, 'show')
   const run = source => panel.webContents.executeJavaScript(source)
+  const roomAddress = () => run("document.querySelector('[name=roomAddress]').value")
   const petRun = source => win.webContents.executeJavaScript(source)
   const wait = async (condition, check = run) => {
     for (let i = 0; i < 300; i++) {
@@ -157,8 +159,19 @@ async function desktop() {
   if (second) {
     await wait("document.body.innerText.includes('朋友邀请你加入群聊')")
     assert.equal(await run("document.querySelector('[name=roomCode]').value"), code)
-    assert.equal(await run("document.querySelector('[name=roomAddress]').value"), process.env.ROOM_TEST_URL)
-  } else await click('.open-room')
+    assert.equal(await roomAddress(), process.env.ROOM_TEST_URL)
+  } else {
+    if (!first) {
+      // A profile from an earlier version may have names but no usable address.
+      await run("localStorage.setItem('deskbandit.room', JSON.stringify({name:'小秋', pet:'桃子', address:'  '}))")
+    }
+    await click('.open-room')
+    await wait("!!document.querySelector('[name=roomAddress]')")
+    assert.equal(await roomAddress(), defaultRoomAddress)
+    if (!first) assert.equal(await run("document.querySelector('[name=roomPet]').value"), pet)
+    await click('[name=createTab]')
+    assert.equal(await roomAddress(), defaultRoomAddress)
+  }
   await wait("document.querySelector('[name=roomAI]')?.disabled")
   await click('.room-shell [aria-label=返回对话]')
   await fill('baseURL', 'http://127.0.0.1:' + model.address().port + '/v1')
@@ -166,7 +179,7 @@ async function desktop() {
   await click('.setup .primary')
   await wait("!!document.querySelector('[name=question]')")
   await run("window.banditChat.send('这里是我的私聊')")
-  await wait("!!document.querySelector('.answer')")
+  await wait("!!document.querySelector('.answer') && !!document.querySelector('.open-room:enabled')")
   assert.equal(await petRun("!!document.querySelector('.speech-sender')"), false)
   await capture('room-entry')
   if (first) await click('.open-room')
@@ -174,13 +187,14 @@ async function desktop() {
     receive(link)
     await wait("document.body.innerText.includes('朋友邀请你加入群聊')")
   }
+  await wait("!!document.querySelector('[name=roomPet]')")
   await fill('roomPet', pet)
   await fill('roomName', name)
   if (first) {
     await paste('roomAddress', link)
   }
   await wait("document.querySelector('[name=roomCode]').value.length > 0")
-  assert.equal(await run("document.querySelector('[name=roomAddress]').value"), process.env.ROOM_TEST_URL)
+  assert.equal(await roomAddress(), process.env.ROOM_TEST_URL)
   assert.equal(await run("document.querySelector('[name=roomCode]').value"), code)
   if (!first && !second) {
     await fill('roomAddress', new URL(process.env.ROOM_TEST_URL).host)
@@ -309,6 +323,7 @@ async function desktop() {
     await click('.room-exit')
     await click('.open-room')
     assert.equal(await run("document.querySelector('[name=roomPet]').value"), pet)
+    assert.equal(await roomAddress(), process.env.ROOM_TEST_URL)
     assert.equal(await run("document.querySelector('[name=roomCode]').value"), '')
     await click('[name=historyTab]')
     await wait("document.querySelectorAll('.archive-item').length === 1")

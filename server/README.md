@@ -16,7 +16,7 @@
 
    如需改用端口 9000，在 `.env` 中设置 `DESKBANDIT_PORT=9000`，并将下方健康检查和客户端直连地址中的端口改为 9000。容器内仍使用 8000。
 
-3. 启动或更新时执行同一条命令。Compose 会拉取 `ghcr.io/bladecore1998/deskbandit-server:latest`。如需指定版本，可在 `.env` 中设置 `DESKBANDIT_SERVER_IMAGE=ghcr.io/bladecore1998/deskbandit-server:0.5.2`。
+3. 启动或更新时执行同一条命令。Compose 会拉取 `ghcr.io/bladecore1998/deskbandit-server:latest`。如需指定版本，可在 `.env` 中设置 `DESKBANDIT_SERVER_IMAGE=ghcr.io/bladecore1998/deskbandit-server:0.5.3`。
 
    ```sh
    docker compose up -d --wait

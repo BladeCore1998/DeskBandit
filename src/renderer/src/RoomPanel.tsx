@@ -7,35 +7,17 @@ import { Icon } from './ChatIcon'
 import { Bandit } from './Bandit'
 import { CodeInput, InvitationCard } from './RoomCode'
 import { Entry, RoomArchive, Sticker } from './RoomMessages'
+import { defaultRoomAddress, loadRoomProfile, roomFingerprint, saveRoomProfile, type RoomMode } from './room-profile.mts'
 import './room.css'
-
-const profileKey = 'deskbandit.room'
-
-type Mode = 'off' | 'local' | 'server'
-type Profile = { name: string; pet: string; address: string; lastRoom?: string; mode?: Mode }
 
 function hasRoomModel(capabilities: RoomCapabilities | undefined, fixed: boolean) {
   return fixed ? capabilities?.serverAI : capabilities?.dynamicAI
 }
 
-function loadProfile(): Profile {
-  try {
-    const { name, pet, address, lastRoom, mode } = JSON.parse(localStorage.getItem(profileKey) ?? '{}')
-    if ([name, pet, address].every(value => typeof value === 'string')) return { name, pet, address, lastRoom, mode }
-  } catch { /* A missing or unreadable profile should never prevent joining. */ }
-  return { name: '', pet: '', address: '' }
-}
-
-// Remember which invitation the user accepted without persisting its bearer code.
-async function roomFingerprint(link: string) {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(link))
-  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
 export function RoomPanel({ chat, configured, back, invitation, consumed }: {
   chat: ChatBridge; configured: boolean; back(): void; invitation?: RoomInvitation; consumed(): void
 }) {
-  const [profile, setProfile] = useState(loadProfile)
+  const [profile, setProfile] = useState(loadRoomProfile)
   const [code, setCode] = useState('')
   const [inviteId, setInviteId] = useState<string>()
   const [creating, setCreating] = useState(false)
@@ -43,7 +25,7 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
   const [customCode, setCustomCode] = useState('')
   const [managing, setManaging] = useState(false)
   const [rotating, setRotating] = useState(false)
-  const [mode, setMode] = useState<Mode>(configured ? 'local' : 'off')
+  const [mode, setMode] = useState<RoomMode>(configured ? 'local' : 'off')
   const [fromLink, setFromLink] = useState(false)
   const [notice, setNotice] = useState('')
   const [checking, setChecking] = useState(false)
@@ -145,10 +127,9 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
   const currentLink = invitationLink({ address: profile.address, code: code.trim(), inviteId })
   useEffect(() => {
     if (!connected || !currentLink) return
-    const { name, pet, address } = profile
     let stale = false
     void roomFingerprint(currentLink).then(lastRoom => {
-      if (!stale) localStorage.setItem(profileKey, JSON.stringify({ name, pet, address, lastRoom, mode }))
+      if (!stale) saveRoomProfile(profile, mode, lastRoom)
     }).catch(() => { /* Session only. */ })
     return () => { stale = true }
   }, [connected, currentLink, profile, mode])
@@ -167,7 +148,7 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
     let cancelled = false
     void roomFingerprint(link).catch(() => '').then(async hash => {
       if (cancelled) return
-      const saved = loadProfile()
+      const saved = loadRoomProfile()
       const returning = hash && hash === saved.lastRoom && saved.name && saved.pet
       fillInvitation(invitation)
       const shared = returning && saved.mode === 'server'
@@ -353,7 +334,7 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
       <div className="room-intro">
         <div><h1>{creating ? '开个房间，邀请朋友' : fromLink ? '朋友邀请你加入群聊' : '带上班迪，一起聊'}</h1>
           <p>{creating ? '创建后分享邀请码，等朋友来碰爪' :
-            fromLink ? '地址和邀请码已填好，请确认你信任此服务器' : '输入公网 IP 和端口，或粘贴邀请链接'}</p></div>
+            fromLink ? '地址和邀请码已填好，请确认你信任此服务器' : '输入房间邀请码，或粘贴邀请链接'}</p></div>
         <Bandit pose={joining ? 'rub' : 'greet'} size={170}/>
       </div>
       <div className="room-names">
@@ -369,7 +350,7 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
       <div className="room-address">
         <label>联机服务器 {capabilities && <small>最多 {capabilities.capacity} 人 · {offersModel ? '提供房间模型' : '仅转发消息'}</small>}
           <input name="roomAddress" required inputMode="url" autoComplete="off" maxLength={2048} spellCheck={false}
-            placeholder="例如 203.0.113.7:8000" disabled={joining || checking || openingLink} value={profile.address}
+            placeholder={defaultRoomAddress} disabled={joining || checking || openingLink} value={profile.address}
             onPaste={pasteInvitation}
             onChange={e => {
               setProfile({ ...profile, address: e.target.value })
