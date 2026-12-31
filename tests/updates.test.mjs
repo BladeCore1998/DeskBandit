@@ -1,15 +1,52 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
 import { makeTarget } from '../scripts/release-assets.mjs'
 import { names, newer, managedPath, readIndex, readManifest, sha256 } from '../src/main/update/format.mts'
-import { planUpdate, assemble, latest, request, RangeErrorResponse } from '../src/main/update/download.mts'
+import { cleanupCompleted, planUpdate, assemble, latest, request, RangeErrorResponse } from '../src/main/update/download.mts'
 
 const signal = new AbortController().signal
+
+test('cleanup preserves pending downloads, other versions and rollback journals', async t => {
+  const base = await mkdtemp(join(tmpdir(), 'DeskBandit cleanup '))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const entries = [[], ['applied-1.0.0'], ['journal', 'complete'], ['applied-2.0.0'], ['complete']]
+  const names = entries.map((_, i) => String(i).repeat(64))
+  for (const [i, files] of entries.entries()) {
+    await mkdir(join(base, names[i]))
+    for (const file of files) await writeFile(join(base, names[i], file), '')
+  }
+  await cleanupCompleted(base, 'portable', '2.0.0')
+  assert.deepEqual((await readdir(base)).sort(), names.slice(0, 4))
+  await cleanupCompleted(base, 'installed', '2.0.0')
+  assert.deepEqual((await readdir(base)).sort(), names.slice(0, 3))
+})
+
+test('cleanup tolerates Windows holding the staged EXE briefly after relaunch', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const base = await mkdtemp(join(tmpdir(), 'DeskBandit locked '))
+  const dir = join(base, 'a'.repeat(64))
+  const exe = join(dir, 'new', 'installer.exe')
+  t.after(() => rm(base, { recursive: true, force: true, maxRetries: 5 }))
+  await mkdir(join(dir, 'new'), { recursive: true })
+  await writeFile(join(dir, 'applied-2.0.0'), '')
+  // A short-lived copy of Node holds the same file lock, without installing anything.
+  await copyFile(process.execPath, exe)
+  const child = spawn(exe, ['-e', "console.log('ready'); setTimeout(() => {}, 400)"], { windowsHide: true })
+  const exited = once(child, 'exit')
+  await once(child.stdout, 'data')
+  try {
+    await cleanupCompleted(base, 'installed', '2.0.0')
+  } finally { await exited }
+  assert.deepEqual(await readdir(base), [])
+})
 
 test('stable versions, signed manifests and pinned release paths', async () => {
   assert(newer('0.10.0', '0.9.9'))

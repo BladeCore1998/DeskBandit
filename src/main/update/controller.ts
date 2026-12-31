@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { disk, managedPath, releases, type Edition, type Manifest } from './format.mts'
-import { assemble, ensureFolder, latest, plain, planUpdate, RangeErrorResponse, type Plan } from './download.mts'
+import { assemble, cleanupCompleted, ensureFolder, latest, plain, planUpdate, RangeErrorResponse, type Plan } from './download.mts'
 import type { UpdateCommand, UpdateStatus } from '../../shared/updates.mts'
 
 const workspace = '.deskbandit-update'
@@ -41,7 +41,7 @@ async function restart(plan: Plan, folder: string) {
     }
   }
   const child = spawn(exe, portable ? [String(process.pid)] : ['/S', '--updated', '--force-run'], {
-    cwd: folder, detached: true, stdio: 'ignore', windowsHide: true
+    cwd: portable ? folder : plan.source, detached: true, stdio: 'ignore', windowsHide: true
   })
   await once(child, 'spawn')
   child.unref()
@@ -176,17 +176,7 @@ export function updates(mode: Edition, changed: (state: UpdateStatus) => void, b
   if (key) {
     void (async () => {
       if (await plain(prefs)) set({ automatic: false })
-      // Delete only completed workspaces, never a pending transaction or user data.
-      if (await plain(base, true)) {
-        for (const name of await disk.readdir(base)) {
-          if (!/^[a-f0-9]{64}$/.test(name)) continue
-          const dir = join(base, name)
-          if (!await plain(dir, true) || await plain(join(dir, 'journal'))) continue
-          if (await plain(join(dir, 'complete')) || (mode === 'installed' && await plain(join(dir, 'applied-' + version)))) {
-            await disk.rm(dir, { recursive: true, force: true })
-          }
-        }
-      }
+      await cleanupCompleted(base, mode, version)
     })().catch(() => {})
     const timer = setTimeout(() => {
       if (state.automatic && state.phase === 'idle') void command('check', true)

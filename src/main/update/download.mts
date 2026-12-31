@@ -75,6 +75,25 @@ export async function ensureFolder(path: string) {
   if (!await plain(path, true)) await disk.mkdir(path)
 }
 
+// Delete only completed workspaces, never a pending transaction or user data.
+export async function cleanupCompleted(base: string, mode: Edition, version: string) {
+  if (!await plain(base, true)) return
+  for (const name of await disk.readdir(base)) {
+    if (!/^[a-f0-9]{64}$/.test(name)) continue
+    const dir = join(base, name)
+    if (!await plain(dir, true) || await plain(join(dir, 'journal'))) continue
+    const marker = mode === 'installed' ? 'applied-' + version : 'complete'
+    if (!await plain(join(dir, marker))) continue
+    // NSIS may still be running when the new app starts. Remove its staged
+    // binary first so a long-lived lock leaves the marker for the next launch.
+    const staged = join(dir, 'new')
+    if (mode === 'installed' && await plain(staged, true)) {
+      await disk.rm(staged, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 })
+    }
+    await disk.rm(dir, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
 type Piece = Block & { start: number; local?: number }
 type FilePlan = { entry: Entry; pieces: Piece[]; unchanged: boolean }
 export type Plan = {
