@@ -39,6 +39,8 @@ export interface ChatView {
 
 export const chatChannels = {
   page: 'chat:page',
+  minimize: 'chat:minimize',
+  close: 'chat:close',
   preview: 'chat:preview',
   confirming: 'chat:confirming',
   read: 'chat:read',
@@ -59,13 +61,18 @@ export const chatChannels = {
   checkRoom: 'room:check',
   postRoom: 'room:post',
   leaveRoom: 'room:leave',
+  roomVisible: 'room:visible',
   roomEvent: 'room:event',
   progress: 'chat:progress'
 } as const
 
+export type ChatPage = PanelPage | 'room'
+
 export interface ChatBridge {
-  initialPage: PanelPage
-  onPage(listener: (page: PanelPage) => void): () => void
+  initialPage: ChatPage
+  onPage(listener: (page: ChatPage) => void): () => void
+  minimize(): void
+  close(): void
   preview(motion: PreviewChoice): void
   onPreviewChanged(handler: (motion: PreviewChoice) => void): () => void
   setConfirming(waiting: boolean): void
@@ -87,6 +94,7 @@ export interface ChatBridge {
   checkRoom(address: string): Promise<RoomCapabilities>
   postRoom(pair: number, post: RoomPost): Promise<void>
   leaveRoom(): Promise<void>
+  setRoomVisible(visible: boolean): void
   onRoom(listener: (event: RoomEvent) => void): () => void
   onProgress(listener: (progress: Progress) => void): () => void
 }

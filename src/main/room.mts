@@ -115,6 +115,10 @@ export class RoomClient {
     }
   }
 
+  get connected() {
+    return !!this.roster
+  }
+
   get inviteLink() {
     if (!this.roster || !this.link) throw new InputError('请先加入房间。')
     return this.link

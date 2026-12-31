@@ -1,12 +1,13 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { channels, type PetAction, type PetBridge, type PetSignal, type PanelPage } from '../shared/bandit.mts'
-import { chatChannels, type ChatBridge, type Progress } from '../shared/chat.mts'
+import { channels, type PetAction, type PetBridge, type PetSignal } from '../shared/bandit.mts'
+import { chatChannels, type ChatBridge, type ChatPage, type Progress } from '../shared/chat.mts'
 import type { PreviewChoice } from '../shared/motions.mts'
 import type { Voice } from '../shared/companion.mts'
 import type { RoomEvent } from '../shared/room.mts'
 import { isPage, isSheet, type SheetBridge } from '../shared/shortcuts.mts'
 
-const page = process.argv.find(arg => arg.startsWith('--deskbandit-page='))?.split('=')[1]
+const requested = process.argv.find(arg => arg.startsWith('--deskbandit-page='))?.split('=')[1]
+const page = isPage(requested) || requested === 'room' ? requested : undefined
 const sheet = process.argv.find(arg => arg.startsWith('--deskbandit-sheet='))?.split('=')[1]
 
 function subscribe<T>(channel: string, handler: (value: T) => void) {
@@ -45,8 +46,10 @@ const pet: PetBridge = {
 }
 
 const chat: ChatBridge = {
-  initialPage: isPage(page) ? page : 'chat',
-  onPage: listener => subscribe<PanelPage>(chatChannels.page, listener),
+  initialPage: page ?? 'chat',
+  onPage: listener => subscribe<ChatPage>(chatChannels.page, listener),
+  minimize: () => ipcRenderer.send(chatChannels.minimize),
+  close: () => ipcRenderer.send(chatChannels.close),
   preview: motion => ipcRenderer.send(chatChannels.preview, motion),
   onPreviewChanged: handler => subscribe<PreviewChoice>(channels.previewState, handler),
   setConfirming: waiting => ipcRenderer.send(chatChannels.confirming, waiting),
@@ -68,6 +71,7 @@ const chat: ChatBridge = {
   checkRoom: address => ipcRenderer.invoke(chatChannels.checkRoom, address),
   postRoom: (pair, post) => ipcRenderer.invoke(chatChannels.postRoom, { pair, post }),
   leaveRoom: () => ipcRenderer.invoke(chatChannels.leaveRoom),
+  setRoomVisible: visible => ipcRenderer.send(chatChannels.roomVisible, visible),
   onRoom: listener => subscribe<RoomEvent>(chatChannels.roomEvent, listener),
   onProgress: handler => subscribe<Progress>(chatChannels.progress, handler)
 }
@@ -80,7 +84,7 @@ if (isSheet(sheet)) {
     choose: index => ipcRenderer.send(channels.choose, index)
   }
   contextBridge.exposeInMainWorld('banditSheet', controls)
-} else if (isPage(page)) {
+} else if (page) {
   contextBridge.exposeInMainWorld('banditChat', chat)
 } else {
   contextBridge.exposeInMainWorld('deskBandit', pet)

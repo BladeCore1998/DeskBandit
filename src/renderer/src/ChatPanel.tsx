@@ -6,8 +6,9 @@ import portrait from '../../../resources/deskbandit.png'
 import { Bandit } from './Bandit'
 import { MotionAlbum } from './MotionAlbum'
 import './chat.css'
-import { Icon } from './ChatIcon'
+import { Icon, WindowControls } from './ChatIcon'
 import { RoomPanel } from './RoomPanel'
+import type { Roster } from '../../shared/room.mts'
 import type { RoomInvitation } from '../../shared/room-invite.mts'
 import { voices, type BookChange, type NoteDraft } from '../../shared/companion.mts'
 import { NotebookPanel, Suggestion } from './Notebook'
@@ -108,7 +109,8 @@ function Exchange({ turn }: { turn: Turn }) {
 }
 
 export function ChatPanel({ chat }: { chat: ChatBridge }) {
-  const [room, setRoom] = useState(false)
+  const [room, setRoom] = useState(chat.initialPage === 'room')
+  const [roster, setRoster] = useState<Roster>()
   const [invitation, setInvitation] = useState<RoomInvitation>()
   const [album, setAlbum] = useState(chat.initialPage === 'album')
   const [reviewing, setReviewing] = useState(false)
@@ -146,17 +148,17 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
   }, [invitation, view, busy, pending])
 
   useEffect(() => chat.onPage(page => {
-    if (page !== 'chat') {
+    if (page === 'book' || page === 'album') {
       setInvitation(undefined)
       setRoom(false)
-    }
+    } else if (page === 'room' || roster) setRoom(true)
     setAlbum(page === 'album')
     if (page === 'book') {
       setConfirm(false)
       setBook(current => current ?? {})
     }
     if (page === 'chat' && !reviewing) setBook(undefined)
-  }), [chat, reviewing])
+  }), [chat, reviewing, roster])
   useEffect(() => {
     chat.setConfirming(waiting)
   }, [chat, waiting])
@@ -265,13 +267,14 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
       <header>
         <button title="返回对话" aria-label="返回对话" onClick={() => setAlbum(false)}><Icon name="back"/></button>
         <div className="chat-title"><strong>{albumTitle}</strong></div>
-        <button aria-label="关闭" title="关闭" onClick={() => window.close()}><Icon name="close"/></button>
+        <WindowControls chat={chat} inRoom={!!roster}/>
       </header>
       <MotionAlbum chat={chat}/>
     </main>}
-    {room && <RoomPanel chat={chat} configured={!!settings} invitation={invitation}
-      consumed={() => setInvitation(undefined)} back={() => { setInvitation(undefined); setRoom(false) }}/>}
-    <main className="chat-shell" hidden={album || room}>
+    {view && (room || roster) && <RoomPanel chat={chat} configured={!!settings} invitation={invitation}
+      hidden={!room} roster={roster} setRoster={setRoster}
+      consumed={() => setInvitation(undefined)} back={() => { setInvitation(undefined); setRoster(undefined); setRoom(false) }}/>}
+    <main className="chat-shell" hidden={album || (room && !!view)}>
       <header>
         {editing || book ? <button title="返回对话" aria-label="返回对话" disabled={busy}
           onClick={back}><Icon name="back"/></button>
@@ -292,7 +295,7 @@ export function ChatPanel({ chat }: { chat: ChatBridge }) {
           <button aria-label="聊天设置" title="聊天设置" disabled={!!pending}
             onClick={() => { setEditing(true); setConfirm(false); setError('') }}><Icon name="settings"/></button>
         </>}
-        <button aria-label="关闭" title="关闭" onClick={() => window.close()}><Icon name="close"/></button>
+        <WindowControls chat={chat} inRoom={!!roster}/>
       </header>
       {view && setup && <div className="setup-container" hidden={!!book}>
         <Setup settings={settings} save={save} busy={busy} error={issue}/>

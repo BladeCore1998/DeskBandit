@@ -14,7 +14,8 @@ import { generate } from './generate'
 import { updateConnection } from './settings.mts'
 import { InputError } from './input-error.mts'
 
-export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | undefined) {
+export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | undefined,
+  alerts: { message(): void; clear(): void }) {
   const folder = app.getPath('userData')
   const file = join(folder, 'config.json')
   let connection: Connection | undefined
@@ -32,11 +33,13 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
   const room = new RoomClient(generate, (event, roster) => {
     if (event.type === 'closed' || event.type === 'room') {
       resetRoomSpeech()
+      if (event.type === 'closed') alerts.clear()
       if (roster && roster.members.length >= 2) roomSpeech = new RoomSpeech(roster)
     }
     const panel = getPanel()
     if (!panel || panel.isDestroyed()) return
     panel.webContents.send(chatChannels.roomEvent, event)
+    if ('id' in event && roster && event.sender !== roster.self) alerts.message()
     const speech = roomSpeech?.receive(event)
     if (!speech || pet.isDestroyed() || !pet.isVisible() || chat?.progress.turn) return
     pet.webContents.send(channels.activity, { activity: 'done', speech, room: true })
@@ -142,6 +145,7 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
   handle(chatChannels.postRoom, ({ pair, post }: { pair: number; post: RoomPost }) => room.post(pair, post))
   handle(chatChannels.rotateCode, ({ pair, code }: { pair: number; code: string }) => room.rotateCode(pair, code))
   function leaveRoom() {
+    alerts.clear()
     resetRoomSpeech()
     room.leave()
   }
@@ -206,5 +210,5 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
       try { session().observe(action) } catch { /* Local pet actions still work without the database. */ }
     }
   }
-  return { observe, leaveRoom }
+  return { observe, leaveRoom, inRoom: () => room.connected }
 }

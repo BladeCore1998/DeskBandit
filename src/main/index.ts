@@ -3,13 +3,14 @@ import {
   type IpcMainEvent, type IpcMainInvokeEvent, type Point
 } from 'electron'
 import { join } from 'node:path'
-import { bandit, channels, petActions, type PanelPage } from '../shared/bandit.mts'
+import { bandit, channels, petActions } from '../shared/bandit.mts'
 import { desktopLabels, isPage, isSheet, sheets, type Sheet } from '../shared/shortcuts.mts'
-import { chatChannels } from '../shared/chat.mts'
+import { chatChannels, type ChatPage } from '../shared/chat.mts'
 import { invitationFromArgs, type RoomInvitation } from '../shared/room-invite.mts'
 import { isPreview, isTravel, motions, walkAt, type Travel } from '../shared/motions.mts'
 import { besidePet, defaultPosition, edgeAt, keepOnScreen, size, walkRoute } from './position.mts'
 import { attachChat } from './agent/controller'
+import { roomAlerts } from './room-alerts'
 import { prepareProfile, profilePaths, readDistribution } from './profile.mts'
 
 app.setName('DeskBandit')
@@ -56,10 +57,18 @@ async function launch(edition: string) {
     webPreferences: preferences
   })
 
+  const trayIcon = icon.resize({ width: 32, height: 32 })
+  const tray = new Tray(trayIcon)
+  tray.setToolTip(title)
   let panel: BrowserWindow | undefined
-  const { observe, leaveRoom } = attachChat(win, () => panel)
-  function openChat(page: PanelPage = 'chat') {
+  let quitting = false
+  app.on('before-quit', () => { quitting = true })
+  const alerts = roomAlerts(tray, trayIcon, title, () => panel)
+  const { observe, leaveRoom, inRoom } = attachChat(win, () => panel, alerts)
+  function openChat(page: ChatPage = 'chat') {
     if (panel) {
+      // Focusing a shortcut can precede the renderer hiding the room log.
+      if (page === 'book' || page === 'album') alerts.setVisible(false)
       panel.webContents.send(chatChannels.page, page)
       if (panel.isMinimized()) panel.restore()
       panel.show()
@@ -76,6 +85,13 @@ async function launch(edition: string) {
       webPreferences: { ...preferences, additionalArguments: ['--deskbandit-page=' + page] }
     })
     panel = chat
+    chat.on('close', event => {
+      if (quitting || !inRoom()) return
+      event.preventDefault()
+      chat.hide()
+    })
+    chat.on('focus', alerts.acknowledge)
+    chat.on('restore', alerts.acknowledge)
     chat.webContents.on('render-process-gone', leaveRoom)
     chat.webContents.on('did-start-loading', leaveRoom)
     chat.once('closed', () => {
@@ -92,8 +108,6 @@ async function launch(edition: string) {
     })
   }
 
-  const tray = new Tray(icon.resize({ width: 32, height: 32 }))
-  tray.setToolTip(title)
   let sheet: { window: BrowserWindow; kind: Sheet; petHidden: boolean } | undefined
   let dragOffset: Point | null = null
   let route: { origin: Point; travel: Travel; last: Point } | undefined
@@ -235,6 +249,15 @@ async function launch(edition: string) {
     return panel && !panel.isDestroyed() && event.sender === panel.webContents &&
       event.senderFrame === panel.webContents.mainFrame
   }
+  ipcMain.on(chatChannels.minimize, event => {
+    if (fromPanel(event)) panel?.minimize()
+  })
+  ipcMain.on(chatChannels.close, event => {
+    if (fromPanel(event)) panel?.close()
+  })
+  ipcMain.on(chatChannels.roomVisible, (event, visible) => {
+    if (fromPanel(event) && typeof visible === 'boolean') alerts.setVisible(visible)
+  })
   ipcMain.handle(chatChannels.takeInvitation, (event: IpcMainInvokeEvent) => {
     if (!fromPanel(event)) return
     const invitation = pendingInvitation
@@ -327,9 +350,11 @@ async function launch(edition: string) {
   win.on('show', updateTrayMenu)
   win.on('hide', updateTrayMenu)
   tray.on('click', showPet)
+  tray.on('double-click', () => openChat('room'))
   app.on('activate', showPet)
   screen.on('display-removed', resetPosition)
   win.on('closed', () => {
+    alerts.clear()
     tray.destroy()
     app.quit()
   })

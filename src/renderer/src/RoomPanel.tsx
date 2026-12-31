@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef, useState, type ClipboardEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import type { ChatBridge } from '../../shared/chat.mts'
 import { fixedRoomCode, invitationLink, parseInvitation, roomCode, roomEndpoint, type RoomInvitation } from '../../shared/room-invite.mts'
 import { actions, stickers, roomLine, type RoomCapabilities, type RoomLine, type SavedRoomLine, type RoomJoin, type RoomPost, type Roster } from '../../shared/room.mts'
 import type { Gesture } from '../../shared/speech.mts'
-import { Icon } from './ChatIcon'
+import { Icon, WindowControls } from './ChatIcon'
 import { Bandit } from './Bandit'
 import { CodeInput, InvitationCard } from './RoomCode'
 import { Entry, RoomArchive, Sticker } from './RoomMessages'
@@ -14,8 +14,9 @@ function hasRoomModel(capabilities: RoomCapabilities | undefined, fixed: boolean
   return fixed ? capabilities?.serverAI : capabilities?.dynamicAI
 }
 
-export function RoomPanel({ chat, configured, back, invitation, consumed }: {
+export function RoomPanel({ chat, configured, back, invitation, consumed, hidden, roster, setRoster }: {
   chat: ChatBridge; configured: boolean; back(): void; invitation?: RoomInvitation; consumed(): void
+  hidden: boolean; roster?: Roster; setRoster(value: Roster | undefined): void
 }) {
   const [profile, setProfile] = useState(loadRoomProfile)
   const [code, setCode] = useState('')
@@ -35,7 +36,6 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
   const [fixed, setFixed] = useState(false)
   const [serverBusy, setServerBusy] = useState<Record<number, boolean>>({})
   const [joining, setJoining] = useState(false)
-  const [roster, setRoster] = useState<Roster>()
   const [messages, setMessages] = useState<(RoomLine | SavedRoomLine)[]>([])
   const [draft, setDraft] = useState('')
   const [invite, setInvite] = useState<number | 'all'>()
@@ -123,7 +123,15 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
       }
     })
     return () => { off(); void chat.leaveRoom() }
-  }, [chat])
+  }, [chat, setRoster])
+  useEffect(() => chat.onPage(page => {
+    if (page === 'room') setManaging(false)
+  }), [chat])
+  useLayoutEffect(() => {
+    if (hidden || !connected || managing) return
+    chat.setRoomVisible(true)
+    return () => chat.setRoomVisible(false)
+  }, [chat, hidden, connected, managing])
   const currentLink = invitationLink({ address: profile.address, code: code.trim(), inviteId })
   useEffect(() => {
     if (!connected || !currentLink) return
@@ -173,8 +181,8 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
   }, [invitation, checking, joining, connected, configured])
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [messages, panel, expanded, managing])
-  useEffect(() => { if (chatting) box.current?.focus() }, [chatting])
+  }, [messages, panel, expanded, managing, hidden])
+  useEffect(() => { if (chatting && !hidden) box.current?.focus() }, [chatting, hidden])
 
   function report(reason: unknown) {
     setError(reason instanceof Error ? reason.message.split('Error: ').at(-1)! : '操作失败，请重试。')
@@ -298,7 +306,7 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
     box.current?.focus()
   }
 
-  return <main className="chat-shell room-shell" onKeyDown={e => {
+  return <main className="chat-shell room-shell" hidden={hidden} onKeyDown={e => {
     if (e.key === 'Escape' && managing && !e.nativeEvent.isComposing) toggleAccess()
   }}>
     <header>
@@ -320,7 +328,7 @@ export function RoomPanel({ chat, configured, back, invitation, consumed }: {
         <Icon name="link"/><span>{notice.startsWith('已复制邀请链接') ? '已复制' : '邀请朋友'}</span>
       </button>}
       {roster && <button className="room-exit" onClick={back}>退出房间</button>}
-      <button aria-label="关闭" title="关闭" onClick={() => window.close()}><Icon name="close"/></button>
+      <WindowControls chat={chat} inRoom={connected}/>
     </header>
     {!roster && archive ? <RoomArchive chat={chat}/> : !roster ? <form className="setup room-setup" onSubmit={e => {
       e.preventDefault()

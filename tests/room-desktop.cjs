@@ -94,7 +94,15 @@ async function runRoom() {
 }
 
 async function desktop() {
-  const { app, BrowserWindow, clipboard } = require('electron')
+  const { app, BrowserWindow, clipboard, Tray } = require('electron')
+  // Watch the real tray and drive its registered handler without moving the pointer.
+  let tray, tooltip
+  const setToolTip = Tray.prototype.setToolTip
+  Tray.prototype.setToolTip = function (text) {
+    tray = this
+    tooltip = text
+    return setToolTip.call(this, text)
+  }
   let copied
   clipboard.writeText = async text => { copied = text }
   const link = process.env.ROOM_TEST_URL + '/invite#' + code
@@ -124,7 +132,8 @@ async function desktop() {
   const [, win] = await created
   win.webContents.setAudioMuted(true)
   await once(win, 'show')
-  if (!second) await win.webContents.executeJavaScript('window.deskBandit.openChat()')
+  if (first) tray.emit('double-click')
+  else if (!second) await win.webContents.executeJavaScript('window.deskBandit.openChat()')
   while (BrowserWindow.getAllWindows().length < 2) await delay(20)
   const panel = BrowserWindow.getAllWindows().find(w => w !== win)
   if (!panel.isVisible()) await once(panel, 'show')
@@ -164,8 +173,8 @@ async function desktop() {
     if (!first) {
       // A profile from an earlier version may have names but no usable address.
       await run("localStorage.setItem('deskbandit.room', JSON.stringify({name:'小秋', pet:'桃子', address:'  '}))")
+      await click('.open-room')
     }
-    await click('.open-room')
     await wait("!!document.querySelector('[name=roomAddress]')")
     assert.equal(await roomAddress(), defaultRoomAddress)
     if (!first) assert.equal(await run("document.querySelector('[name=roomPet]').value"), pet)
@@ -180,6 +189,21 @@ async function desktop() {
   await wait("!!document.querySelector('[name=question]')")
   await run("window.banditChat.send('这里是我的私聊')")
   await wait("!!document.querySelector('.answer') && !!document.querySelector('.open-room:enabled')")
+  const checkHeader = async () => {
+    const dimensions = await run(`(() => {
+      const header = document.querySelector('main.chat-shell:not([hidden]) header')
+      return [header, ...header.children].map(el => [el.className, el.clientWidth, el.scrollWidth, el.clientHeight])
+    })()`)
+    assert.ok(dimensions[0][3] <= 66 && dimensions.every(([, width, scroll]) => scroll <= width + 1),
+      'Title bar must fit on one row: ' + JSON.stringify(dimensions))
+  }
+  await checkHeader()
+  if (first) {
+    await click('[aria-label=最小化]')
+    await wait('minimize private chat', () => panel.isMinimized())
+    await petRun('window.deskBandit.openChat()')
+    await wait('restore private chat', () => panel.isVisible() && !panel.isMinimized())
+  }
   assert.equal(await petRun("!!document.querySelector('.speech-sender')"), false)
   await capture('room-entry')
   if (first) await click('.open-room')
@@ -257,6 +281,7 @@ async function desktop() {
     }
     await wait("document.body.innerText.includes('动作收到')")
     panel.close()
+    await wait('native close hides an active room', () => !panel.isVisible())
   } else {
     await wait("document.querySelector('.room-entry:last-child canvas')?.dataset.motion === 'dance'")
     await wait("document.querySelector('.pet canvas').dataset.motion === 'dance'", petRun)
@@ -383,6 +408,7 @@ async function desktop() {
     const bounds = panel.getBounds()
     panel.setBounds({ ...bounds, width: 340, height: 420 })
     await wait("innerWidth <= 342 && innerHeight <= 422")
+    await checkHeader()
     await capture('room-small')
     const cardFits = "((view) => view.scrollWidth <= view.clientWidth && view.scrollHeight <= view.clientHeight + 1)(document.querySelector('.access-view'))"
     assert.ok(await run(cardFits))
@@ -506,10 +532,63 @@ async function desktop() {
     assert.equal(await run("!!document.querySelector('[name=serverAI]')"), false)
     const rejoined = once(creator, 'message')
     await click('.room-setup .primary')
-    await rejoined
+    const { pair } = JSON.parse((await rejoined)[0].data)
     await wait("document.body.innerText.includes('查看邀请码')")
     await wait("document.querySelector('.room-entry')?.textContent.includes('原房间的记录')")
     assert.equal(await run("document.querySelectorAll('.room-history-end').length"), 1)
+    const normal = tooltip
+    const frames = []
+    const images = []
+    const flash = panel.flashFrame.bind(panel)
+    panel.flashFrame = flag => { frames.push(flag); flash(flag) }
+    const showIcon = tray.setImage.bind(tray)
+    tray.setImage = icon => { images.push(icon.toPNG()); showIcon(icon) }
+    const remote = text => creator.send(JSON.stringify({ type: 'chat', pair, text, ask: false }))
+    const restore = async () => {
+      tray.emit('double-click')
+      await wait('restore and acknowledge room', () =>
+        panel.isVisible() && !panel.isMinimized() && panel.isFocused() && tooltip === normal)
+      await wait("!!document.querySelector('.room-shell:not([hidden]) [name=roomMessage]')")
+      assert.equal(await run("document.querySelector('[name=roomMessage]').value"), '还没发出去')
+      assert.equal(frames.at(-1), false)
+    }
+    await fill('roomMessage', '还没发出去')
+    await click('.room-shell [aria-label=最小化]')
+    await wait('minimize to taskbar', () => panel.isMinimized())
+    await run(`window.banditChat.postRoom(${pair}, {type:'chat', text:'自己的消息', ask:false})`)
+    await wait("document.body.innerText.includes('自己的消息')")
+    assert.equal(tooltip, normal)
+    assert.deepEqual(frames, [])
+    remote('最小化时收到')
+    await wait('flash minimized taskbar button', () => frames.at(-1) === true)
+    assert.ok(panel.isMinimized())
+    await restore()
+    assert.ok(await run("document.body.innerText.includes('最小化时收到')"))
+    remote('正在看群聊')
+    await wait("document.body.innerText.includes('正在看群聊')")
+    assert.deepEqual(frames, [true, false])
+
+    await click('.room-shell [aria-label=关闭]')
+    await wait('hide the connected panel', () => !panel.isVisible())
+    images.length = 0
+    remote('关窗后收到')
+    await wait('blink the tray icon', () => images.length >= 2)
+    assert.notDeepEqual(images[0], images[1])
+    assert.match(tooltip, /新消息/)
+    assert.ok(!panel.isVisible())
+    await petRun("window.deskBandit.openChat('album')")
+    await wait("!!document.querySelector('.album') && !!document.querySelector('.room-shell[hidden]')")
+    assert.match(tooltip, /新消息/, 'Opening the album must not mark a hidden room as read')
+    await restore()
+    assert.deepEqual(images.at(-1), images[1])
+    assert.ok(await run("document.body.innerText.includes('关窗后收到')"))
+
+    await petRun("window.deskBandit.openChat('book')")
+    await wait("!!document.querySelector('.room-shell[hidden]') && !!document.querySelector('.notebook')")
+    remote('看小本子时收到')
+    await wait('alert while the room is behind the notebook', () => tooltip !== normal)
+    await restore()
+    assert.ok(await run("document.body.innerText.includes('看小本子时收到')"))
     creator.close()
     await wait("document.body.innerText.includes('管理邀请码')")
     await click('.access-toggle')

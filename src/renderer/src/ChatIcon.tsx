@@ -1,3 +1,5 @@
+import type { ChatBridge } from '../../shared/chat.mts'
+
 const icons = {
   copy: 'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1',
   refresh: 'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
@@ -12,6 +14,7 @@ const icons = {
   room: 'M1 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M8 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm8-7a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 5 5v2',
   paw: 'M6 15c1-2 3-5 6-5s5 3 6 5c2 4 0 6-3 5l-3-1-3 1c-3 1-5-1-3-5ZM4 7a1.7 2.3 0 1 0 .01 0ZM9 3a1.7 2.3 0 1 0 .01 0ZM15 3a1.7 2.3 0 1 0 .01 0ZM20 7a1.7 2.3 0 1 0 .01 0Z',
   book: 'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 16a2 2 0 0 1 2-2h13M9 3v8l3-2 3 2V3',
+  minimize: 'M5 12h14',
   close: 'M6 6l12 12M6 18L18 6',
   back: 'M20 12H4m7-7-7 7 7 7',
   settings: 'M4 7h5m4 0h7M4 17h10m4 0h2M13 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0m5 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
@@ -25,4 +28,12 @@ export function Icon({ name }: { name: keyof typeof icons }) {
     stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={icons[name]}/>
   </svg>
+}
+
+export function WindowControls({ chat, inRoom }: { chat: ChatBridge; inRoom: boolean }) {
+  return <>
+    <button aria-label="最小化" title="最小化" onClick={() => chat.minimize()}><Icon name="minimize"/></button>
+    <button aria-label="关闭" title={inRoom ? '隐藏到托盘，保持群聊在线' : '关闭'}
+      onClick={() => chat.close()}><Icon name="close"/></button>
+  </>
 }
