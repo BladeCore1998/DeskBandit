@@ -1,12 +1,12 @@
 {
   "name": "deskbandit",
   "productName": "DeskBandit",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "license": "MIT",
   "description": "Meet Bandit (小迪), a playful little raccoon on your desktop.",
   "private": true,
   "main": "./out/main/index.js",
-  "packageManager": "pnpm@11.12.0",
+  "packageManager": "pnpm@11.13.1",
   "engines": {
     "node": ">=24.12.0"
   },
@@ -17,10 +17,13 @@
     "test:desktop": "pnpm build && electron tests/desktop.cjs",
     "test:room": "pnpm build && node tests/room-desktop.cjs",
     "test:packages": "node tests/packages.mjs",
+    "test:release": "node tests/release.mjs && node tests/portable-updater.mjs",
     "build": "pnpm typecheck && electron-vite build",
     "start": "electron .",
     "package:portable": "pnpm build && node scripts/package.mjs portable",
     "package:installer": "pnpm build && node scripts/package.mjs installer",
+    "updates:setup": "node scripts/update-key.mjs setup",
+    "updates:release": "node scripts/release-assets.mjs",
     "package:win": "pnpm build && node scripts/package.mjs portable && node scripts/package.mjs installer"
   },
   "dependencies": {

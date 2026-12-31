@@ -5,6 +5,7 @@ import type { PreviewChoice } from '../shared/motions.mts'
 import type { Voice } from '../shared/companion.mts'
 import type { RoomEvent } from '../shared/room.mts'
 import { isPage, isSheet, type SheetBridge } from '../shared/shortcuts.mts'
+import { updateChannels } from '../shared/updates.mts'
 
 const requested = process.argv.find(arg => arg.startsWith('--deskbandit-page='))?.split('=')[1]
 const page = isPage(requested) || requested === 'room' ? requested : undefined
@@ -81,6 +82,9 @@ if (isSheet(sheet)) {
     kind: sheet,
     petHidden: process.argv.includes('--deskbandit-pet-hidden'),
     confirmExit: process.argv.includes('--deskbandit-confirm-exit'),
+    software: process.argv.includes('--deskbandit-software'),
+    update: command => ipcRenderer.invoke(updateChannels.command, command),
+    onUpdate: listener => subscribe(updateChannels.status, listener),
     choose: index => ipcRenderer.send(channels.choose, index)
   }
   contextBridge.exposeInMainWorld('banditSheet', controls)

@@ -1,0 +1,100 @@
+name: Release DeskBandit for Windows
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'BladeCore1998/DeskBandit'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Verify release version
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected stable x.y.z' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Push v$version to release the version in package.json"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+      - name: Embed the public update key
+        if: github.event_name == 'push'
+        env:
+          DESKBANDIT_UPDATE_KEY: ${{ secrets.DESKBANDIT_UPDATE_KEY }}
+        run: node scripts/update-key.mjs public
+
+      - name: Package and verify a test release with a disposable key
+        if: github.event_name == 'workflow_dispatch'
+        run: node scripts/rehearse-release.mjs
+
+      - name: Build portable ZIP and NSIS installer
+        if: github.event_name == 'push'
+        env:
+          DESKBANDIT_RELEASE: '1'
+        run: |
+          node scripts/package.mjs portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/package.mjs installer
+
+      - name: Sign release manifest
+        if: github.event_name == 'push'
+        env:
+          DESKBANDIT_UPDATE_KEY: ${{ secrets.DESKBANDIT_UPDATE_KEY }}
+        run: node scripts/release-assets.mjs
+
+      - name: Validate both packages and their update streams
+        run: pnpm test:release
+
+      # Run only on the disposable Windows runner. Never install on the developer's PC.
+      - name: Verify silent NSIS install, update and installer cache
+        run: |
+          $installer = (Resolve-Path "out/releases/$env:VERSION/DeskBandit-Setup-$env:VERSION-x64.exe").Path
+          $dest = Join-Path $env:RUNNER_TEMP 'DeskBandit'
+          $cache = Join-Path $env:LOCALAPPDATA 'deskbandit-updater/installer.exe'
+          $expected = (Get-FileHash 'out/packaging/installer/win-unpacked/DeskBandit.exe').Hash
+          foreach ($arguments in @("/S /D=$dest", '/S --updated')) {
+            $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+            if ($process.ExitCode -ne 0) { throw "NSIS failed with $($process.ExitCode)" }
+            if ((Get-FileHash "$dest/DeskBandit.exe").Hash -ne $expected) { throw 'Unexpected installed desktop binary' }
+            if ((Get-FileHash $cache).Hash -ne (Get-FileHash $installer).Hash) { throw 'Incorrect installer cache' }
+          }
+
+      - name: Publish only after every asset is ready
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem "out/releases/$env:VERSION" -File | ForEach-Object FullName)
+          if ($files.Length -ne 9) { throw 'Unexpected release asset count' }
+          $previous = gh release view --json tagName --jq .tagName
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the current public release' }
+          if ([version]$env:VERSION -le [version]$previous.TrimStart('v')) { throw 'Only publish a newer stable version' }
+          gh release create "$env:GITHUB_REF_NAME" @files --verify-tag --latest --title "DeskBandit $env:VERSION" --notes-file docs/release-notes.md

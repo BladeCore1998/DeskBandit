@@ -12,6 +12,9 @@ import { besidePet, defaultPosition, edgeAt, keepOnScreen, size, walkRoute } fro
 import { attachChat } from './agent/controller'
 import { roomAlerts } from './room-alerts'
 import { prepareProfile, profilePaths, readDistribution } from './profile.mts'
+import { acknowledgeUpdate, updates } from './update/controller'
+import { updateChannels, type UpdateCommand } from '../shared/updates.mts'
+import type { Distribution } from './profile.mts'
 
 app.setName('DeskBandit')
 const title = `DeskBandit · ${bandit.name}（${bandit.nameZh}）`
@@ -39,7 +42,7 @@ async function loadWindow(win: BrowserWindow) {
 let pendingInvitation: RoomInvitation | undefined
 let activate: (() => void) | undefined
 
-async function launch(edition: string) {
+async function launch(edition: string, mode: Distribution) {
   const icon = nativeImage.createFromPath(join(__dirname, '../../resources/deskbandit.png'))
   const win = new BrowserWindow({
     title,
@@ -64,7 +67,7 @@ async function launch(edition: string) {
   let quitting = false
   app.on('before-quit', () => { quitting = true })
   const alerts = roomAlerts(tray, trayIcon, title, () => panel)
-  const { observe, leaveRoom, inRoom } = attachChat(win, () => panel, alerts)
+  const { observe, leaveRoom, inRoom, busy } = attachChat(win, () => panel, alerts)
   function openChat(page: ChatPage = 'chat') {
     if (panel) {
       // Focusing a shortcut can precede the renderer hiding the room log.
@@ -140,18 +143,19 @@ async function launch(edition: string) {
     win.webContents.send(channels.shortcuts)
   }
 
-  function openSheet(kind: Sheet, { confirmExit = false } = {}) {
+  function openSheet(kind: Sheet, { confirmExit = false, software = false } = {}) {
     route = undefined
     sheet?.window.close()
     const petHidden = !win.isVisible()
     const additionalArguments = ['--deskbandit-sheet=' + kind]
     if (petHidden) additionalArguments.push('--deskbandit-pet-hidden')
     if (confirmExit) additionalArguments.push('--deskbandit-confirm-exit')
+    if (software) additionalArguments.push('--deskbandit-software')
     const pet = win.getBounds()
     const area = screen.getDisplayMatching(pet).workArea
     const popup = new BrowserWindow({
       title: (confirmExit ? desktopLabels.exit : sheets[kind].title) + ' · ' + edition, icon, parent: win,
-      ...besidePet(pet, area, 302, kind === 'settings' && !confirmExit ? 288 : 256),
+      ...besidePet(pet, area, 302, kind === 'settings' && !confirmExit ? 332 : 256),
       alwaysOnTop: true, skipTaskbar: true, transparent: true, hasShadow: false,
       frame: false, resizable: false, show: false, fullscreenable: false,
       webPreferences: { ...preferences, additionalArguments }
@@ -172,7 +176,7 @@ async function launch(edition: string) {
   }
 
   function trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
-    return event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
+    return !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
   }
 
   // Only the painted character should intercept mouse clicks on Windows and macOS.
@@ -335,13 +339,31 @@ async function launch(edition: string) {
     }
   })
 
+  let lastPhase = ''
+  const updater = updates(mode, state => {
+    if (sheet?.kind === 'settings' && !sheet.window.isDestroyed()) {
+      sheet.window.webContents.send(updateChannels.status, state)
+    }
+    if (lastPhase !== state.phase && !quitting && !tray.isDestroyed()) {
+      lastPhase = state.phase
+      updateTrayMenu()
+    }
+  }, busy)
+  ipcMain.handle(updateChannels.command, (event, command: UpdateCommand) => {
+    if (sheet?.kind !== 'settings' || sheet.window.isDestroyed() || event.sender !== sheet.window.webContents ||
+        event.senderFrame !== event.sender.mainFrame) return
+    return updater.command(command)
+  })
   function updateTrayMenu() {
+    const state = updater.status()
     tray.setContextMenu(Menu.buildFromTemplate([
       win.isVisible()
         ? { label: desktopLabels.hide, click: hidePet }
         : { label: desktopLabels.show, click: showPet },
       { label: '展开快捷按钮', click: showShortcuts },
       { label: sheets.settings.label, click: () => openSheet('settings') },
+      { label: state.phase === 'ready' ? '重启升级…' : state.next && state.phase !== 'failed'
+        ? '软件更新 · ' + state.next : '检查更新…', click: () => openSheet('settings', { software: true }) },
       { type: 'separator' },
       { label: desktopLabels.exit, click: () => openSheet('settings', { confirmExit: true }) }
     ]))
@@ -403,7 +425,8 @@ async function start() {
       app.setAsDefaultProtocolClient('deskbandit', process.execPath, [appDir, '--'])
     }
   }
-  return launch(edition)
+  await launch(edition, mode)
+  await acknowledgeUpdate(mode)
 }
 
 void start().catch(error => {

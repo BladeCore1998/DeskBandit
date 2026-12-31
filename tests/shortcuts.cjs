@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow, screen } = require('electron')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const { writeFileSync } = require('node:fs')
@@ -71,8 +71,14 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
   await motion(win, 'idle')
   await delay(680)
   await run("window.dispatchEvent(new MouseEvent('mousemove',{clientX:4,clientY:5}))")
-  page.sendInputEvent({type:'mouseMove', x:148, y:156})
-  await until(async () => await count() === 7, 'Hover should expand seven buttons')
+  // Keep the native cursor sampler and synthetic events in sync; otherwise
+  // a real cursor outside the window immediately cancels the simulated hover.
+  const cursor = screen.getCursorScreenPoint
+  try {
+    screen.getCursorScreenPoint = () => ({ x: original.x + 148, y: original.y + 156 })
+    page.sendInputEvent({type:'mouseMove', x:148, y:156})
+    await until(async () => await count() === 7, 'Hover should expand seven buttons')
+  } finally { screen.getCursorScreenPoint = cursor }
   await delay(480)
   assert.deepEqual(win.getBounds(), original)
   assert(await run(`[...document.querySelectorAll('.charm-button')].every(el => {
@@ -133,6 +139,12 @@ module.exports = async function verifyShortcuts(win, {profile, until, motion, so
     await sound(win, {feed:'snack', dance:'dance', sleep:'sleep', wake:'wake'}[key], key === 'feed' || key === 'dance')
   }
   const controls = await choose('settings')
+  await controls("document.querySelector('.software-link').click()")
+  await until(() => controls("!!document.querySelector('.software')"), 'Expected software update page')
+  assert.equal(await controls("window.banditSheet.update('status').then(s => s.phase)"), 'disabled')
+  assert(await controls("document.querySelector('.sheet').scrollHeight <= document.querySelector('.sheet').clientHeight + 1"))
+  await controls("document.querySelector('.software .sheet-options button').click()")
+  await until(() => controls("!!document.querySelector('.tool-grid')"), 'Return from software update page')
   const wander = "document.querySelector('input[aria-label=闲逛]')"
   assert.equal(await controls(wander + '.checked'), true)
   await controls(wander + '.click()')

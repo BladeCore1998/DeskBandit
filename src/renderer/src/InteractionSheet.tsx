@@ -4,6 +4,8 @@ import { desktopLabels, sheets, type SheetBridge } from '../../shared/shortcuts.
 import { Bandit } from './Bandit'
 import { Charm } from './Charm'
 import { VolumeControl } from './MotionAudio'
+import { SoftwareUpdate } from './SoftwareUpdate'
+import type { UpdateStatus } from '../../shared/updates.mts'
 import { wanderEnabled, wanderKey } from './behavior.mts'
 import './sheet.css'
 
@@ -21,8 +23,16 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
   const [choice, setChoice] = useState(0)
   const [leaving, setLeaving] = useState(bridge.confirmExit)
   const [wander, setWander] = useState(wanderEnabled)
+  const [software, setSoftware] = useState(bridge.software)
+  const [status, setStatus] = useState<UpdateStatus>()
+  useEffect(() => {
+    if (kind !== 'settings' || bridge.confirmExit) return
+    const off = bridge.onUpdate(setStatus)
+    void bridge.update('status').then(setStatus)
+    return off
+  }, [bridge, kind])
   const { options } = sheets[kind]
-  const title = leaving ? desktopLabels.exit : sheets[kind].title
+  const title = leaving ? desktopLabels.exit : software ? '软件更新' : sheets[kind].title
   const card = kind === 'settings' ? undefined : cards[kind]
   useEffect(() => {
     function escape(event: KeyboardEvent) {
@@ -58,7 +68,8 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
         <button onClick={() => bridge.confirmExit ? window.close() : setLeaving(false)}>取消</button>
         <button className="commit" onClick={() => choose(3)}>确认退出</button>
       </div>
-    </div> : <>
+    </div> : software && status ? <SoftwareUpdate state={status} back={() => setSoftware(false)}
+      action={command => { void bridge.update(command) }}/> : <>
       <VolumeControl/>
       <label className="wander">
         <input type="checkbox" checked={wander} aria-label="闲逛" onChange={event => {
@@ -75,6 +86,9 @@ export function InteractionSheet({ bridge }: { bridge: SheetBridge }) {
           {i === 0 && bridge.petHidden ? desktopLabels.show : label}
         </button>)}
       </div>
+      <button className="software-link" onClick={() => setSoftware(true)}>
+        软件更新 <span>{status?.phase === 'ready' ? '重启升级' : status?.next || status?.version} ›</span>
+      </button>
       <p>隐藏后，点托盘里的浣熊就能回来。</p>
     </>}
   </main>

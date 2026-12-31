@@ -1,4 +1,5 @@
 import { bandit, type PanelPage, type PetAction } from './bandit.mts'
+import type { UpdateCommand, UpdateStatus } from './updates.mts'
 
 export const desktopLabels = {
   show: `显示${bandit.nameZh}`,
@@ -34,6 +35,9 @@ export interface SheetBridge {
   kind: Sheet
   petHidden: boolean
   confirmExit: boolean
+  software: boolean
+  update(command: UpdateCommand): Promise<UpdateStatus>
+  onUpdate(listener: (state: UpdateStatus) => void): () => void
   choose(index: number): void
 }
 

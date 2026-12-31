@@ -151,7 +151,7 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
   }
   handle(chatChannels.leaveRoom, leaveRoom)
   ipcMain.on(channels.checkIn, async event => {
-    if (event.sender !== pet.webContents || event.senderFrame !== pet.webContents.mainFrame) return
+    if (pet.isDestroyed() || event.sender !== pet.webContents || event.senderFrame !== pet.webContents.mainFrame) return
     await ready
     if (!connection || pet.isDestroyed() || !pet.isVisible() || getPanel() || saving) return
     try {
@@ -162,7 +162,7 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
     } catch { /* Startup stays available even if the local book cannot be opened. */ }
   })
   ipcMain.on(channels.voice, async event => {
-    if (event.sender !== pet.webContents || event.senderFrame !== pet.webContents.mainFrame) return
+    if (pet.isDestroyed() || event.sender !== pet.webContents || event.senderFrame !== pet.webContents.mainFrame) return
     await ready
     if (pet.isDestroyed()) return
     try {
@@ -210,5 +210,8 @@ export function attachChat(pet: BrowserWindow, getPanel: () => BrowserWindow | u
       try { session().observe(action) } catch { /* Local pet actions still work without the database. */ }
     }
   }
-  return { observe, leaveRoom, inRoom: () => room.connected }
+  return {
+    observe, leaveRoom, inRoom: () => room.connected,
+    busy: () => saving || chat?.progress.activity === 'thinking' || chat?.progress.activity === 'replying'
+  }
 }
