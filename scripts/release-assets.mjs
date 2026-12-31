@@ -73,7 +73,9 @@ export async function publishFiles(version, key, publicKey, output, notes) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const { version } = JSON.parse(await readFile('package.json', 'utf8'))
-  if (!newer(version, '0.0.0') || process.env.GITHUB_REF_NAME && process.env.GITHUB_REF_NAME !== 'v' + version) {
+  const rehearsal = process.argv[2] === '--signed-rehearsal' &&
+    process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.GITHUB_REF === 'refs/heads/main'
+  if (!newer(version, '0.0.0') || (!rehearsal && process.env.GITHUB_REF_NAME && process.env.GITHUB_REF_NAME !== 'v' + version)) {
     throw new Error('Release tag must match v' + version)
   }
   const key = process.env.DESKBANDIT_UPDATE_KEY
