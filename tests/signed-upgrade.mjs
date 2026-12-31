@@ -104,7 +104,15 @@ async function exercise(mode) {
   assert.equal(result.mode, mode)
   assert(result.requests > 0 && result.received > 0 && result.received < target.size)
   const work = join(portable ? root : join(env.LOCALAPPDATA, 'deskbandit-updater'), '.deskbandit-update', target.indexHash)
-  execFileSync('pwsh.exe', ['-NoProfile', '-File', resolve('tests/wait-for-upgrade.ps1'), root, mode, work], options)
+  try {
+    execFileSync('pwsh.exe', ['-NoProfile', '-File', resolve('tests/wait-for-upgrade.ps1'), root, mode, work], options)
+  } catch (error) {
+    if (!portable) {
+      console.error('NSIS cache matches candidate:', existsSync(cache) && digest(cache) === digest(join(release, target.file)))
+      console.error('Version at installation path:', existsSync(join(root, 'DeskBandit.exe')) ? metadata(root).version : 'missing')
+    }
+    throw error
+  }
   const after = metadata(root)
   assert.equal(after.deskBanditMode, mode)
   assert.equal(after.version, version)
