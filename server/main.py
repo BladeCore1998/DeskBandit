@@ -22,8 +22,12 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 if __package__:
     from .room_model import Gesture, RoomModel, Voice
+    from .server_logging import configure_logging
 else:
     from room_model import Gesture, RoomModel, Voice
+    from server_logging import configure_logging
+
+configure_logging()
 
 CODE = r"^[A-Z]{5}$"
 FIXED_CODE = r"^[A-Za-z0-9_-]{16,128}$"

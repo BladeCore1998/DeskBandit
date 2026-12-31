@@ -65,6 +65,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build -
 | `DESKBANDIT_MAX_USERS` | 每间房同时在线的用户上限，默认 10，可设 2～32。班迪不占用名额。想保留双人房时设为 2 |
 | `DESKBANDIT_BIND` | 示例配置为 `0.0.0.0`，在所有 IPv4 网卡发布 HTTP 端口。保留旧版代理部署的行为，未设置时只绑定 `127.0.0.1` |
 | `DESKBANDIT_PORT` | 宿主机端口，默认 8000。容器内服务始终监听 8000 |
+| `UVICORN_LOG_LEVEL` | Compose 的服务端日志级别，默认 `info`。临时排查可设为 `debug`，修改后重新执行启动命令 |
 | `COMPOSE_PROFILES` | 直连时留空。可选值 `public` 会启动内置 Caddy |
 | `DESKBANDIT_DOMAIN` | 仅启用内置 Caddy 时填写域名，省略协议、端口和路径 |
 | `DESKBANDIT_LLM_BASE_URL` | 可选，填写兼容 Chat Completions 的服务基础地址或完整的 `/chat/completions` 地址。保留服务要求的 `/v1` 等前缀 |
@@ -81,6 +82,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build -
 
 ### 运维
 
+- 服务端日志默认使用 INFO 级别，时间按东八区显示，格式为 `YYYY-MM-DD HH:mm:ss`。访问日志依次显示状态码、请求方法、路径和客户端地址，省略查询参数。
+- `GET /health` 成功时仅在 DEBUG 级别显示，失败时保留 INFO 记录。排查完请恢复 INFO，避免调试日志记录聊天内容。
 - 查看状态和日志可用 `docker compose ps` 和 `docker compose logs --tail=100`。检查配置用 `docker compose config -q`，不要公开带变量值的渲染结果。
 - 停止服务用 `docker compose down`。保留命名卷以便 Caddy 重用证书。
 - 外网无法访问时先检查 `DESKBANDIT_BIND`、端口和防火墙。健康检查成功但无法连接时，请检查客户端协议和地址，有代理时还需检查 `/ws` 升级转发。健康检查不调用计费模型。
@@ -95,6 +98,8 @@ uv --directory server run --locked uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 在服务器上访问 `http://127.0.0.1:8000/health`，应得到 `{"status":"ok"}`。同机调试可以把桌面端的联机服务器填为 `127.0.0.1:8000`。需要让其他电脑 HTTP 直连时，将上面 Uvicorn 命令改用 `--host 0.0.0.0` 并放行对应端口。
+
+本地启动默认使用 INFO。临时查看每次健康检查时，在上面的 Uvicorn 命令末尾加上 `--log-level debug`。
 
 在 `server/` 下用 `uv add 包名` 添加运行依赖，用 `uv add --dev 包名` 添加测试依赖。依赖变更后一起提交 `pyproject.toml` 和 `uv.lock`。
 

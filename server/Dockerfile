@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY --from=dependencies /app/.venv ./.venv
-COPY pyproject.toml main.py room_model.py invite.html ./
+COPY pyproject.toml main.py room_model.py server_logging.py invite.html ./
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=20s --timeout=4s --start-period=8s --retries=3 \

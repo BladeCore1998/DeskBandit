@@ -6,6 +6,7 @@ services:
     pull_policy: always
     restart: unless-stopped
     environment:
+      UVICORN_LOG_LEVEL: ${UVICORN_LOG_LEVEL:-info}
       DESKBANDIT_ROOM_CODES: ${DESKBANDIT_ROOM_CODES:-}
       DESKBANDIT_MAX_ROOMS: ${DESKBANDIT_MAX_ROOMS:-100}
       DESKBANDIT_DYNAMIC_LLM: ${DESKBANDIT_DYNAMIC_LLM:-0}
