@@ -112,7 +112,10 @@ app.once('browser-window-created', (_, pet) => {
       app.once('before-quit', () => {
         if (confirmed) fs.writeFileSync(report, JSON.stringify(receipt), { flag: 'wx' })
       })
-      const state = await invoke('install')
+      // app.quit() destroys the settings frame before its IPC reply can arrive.
+      // The parent process still requires the receipt and verifies the new app.
+      const exiting = once(app, 'before-quit').then(() => undefined)
+      const state = await Promise.race([exiting, invoke('install')])
       if (state && state.phase !== 'installing') throw new Error('Restart did not start: ' + JSON.stringify(state))
     } catch (error) {
       console.error(error)
