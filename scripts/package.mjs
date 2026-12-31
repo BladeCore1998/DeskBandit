@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { Arch, build, Platform } from 'electron-builder'
 import { managedFiles } from './release-assets.mjs'
 
@@ -20,6 +20,10 @@ if (portable) {
     '/out:' + resolve('out/updater.exe'), resolve('scripts/PortableUpdater.cs')], { windowsHide: true, stdio: 'inherit' })
 }
 
+// Electron downloads its runtime on first use. A clean runner has no dist/
+// after pnpm install, so resolve the executable before handing it to the builder.
+const { default: electronExe } = await import('electron')
+
 // Always package a clean staging tree. Never archive a runnable copy or its profile.
 await build({
   targets: Platform.WINDOWS.createTarget(portable ? 'dir' : 'nsis', Arch.x64),
@@ -30,7 +34,7 @@ await build({
     publish: [{ provider: 'github', owner: 'BladeCore1998', repo: 'DeskBandit' }],
     artifactName: filename,
     directories: { output },
-    electronDist: 'node_modules/electron/dist',
+    electronDist: dirname(electronExe),
     files: ['out/main/**', 'out/preload/**', 'out/renderer/**', 'resources/deskbandit.png', 'resources/recall/**', 'package.json'],
     extraMetadata: { deskBanditMode: portable ? 'portable' : 'installed', deskBanditUpdateKey: publicKey },
     extraResources: portable ? [{ from: 'out/updater.exe', to: 'updater.exe' }] : [],
